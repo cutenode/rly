@@ -7,6 +7,7 @@ import {
 	paths,
 	repoPatternPattern,
 	secretFingerprint,
+	secretNames,
 	tokenNamePattern,
 	type Health,
 } from "../events/protocol.ts";
@@ -44,13 +45,13 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 
 async function health(request: Request, env: Env): Promise<Response> {
 	if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
+	const fingerprints = await Promise.all(
+		secretNames.map(async (name) => [name, env[name] ? await secretFingerprint(env[name]) : null]),
+	);
 	const body: Health = {
 		service: "rly",
 		version: pkg.version,
-		secrets: {
-			WEBHOOK_SECRET: env.WEBHOOK_SECRET ? await secretFingerprint(env.WEBHOOK_SECRET) : null,
-			ADMIN_TOKEN: env.ADMIN_TOKEN ? await secretFingerprint(env.ADMIN_TOKEN) : null,
-		},
+		secrets: Object.fromEntries(fingerprints) as Health["secrets"],
 	};
 	return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }

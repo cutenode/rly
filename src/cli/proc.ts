@@ -29,7 +29,7 @@ export type Exec = (
 export function resolveCommand(
 	command: string,
 	args: readonly string[],
-	platform: NodeJS.Platform = process.platform,
+	platform: NodeJS.Platform,
 	node = process.execPath,
 ): { command: string; args: readonly string[] } {
 	if (platform !== "win32" || command !== "npx") return { command, args };
