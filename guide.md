@@ -142,7 +142,7 @@ Run `rly doctor --json` first. It returns:
 | `deploy` | the hub doesn't answer at its URL. The owner reruns `rly setup --yes` |
 | `secrets` | the Worker lacks `WEBHOOK_SECRET` or `ADMIN_TOKEN`, or, on the owner's machine, holds others than config.json. The owner reruns `rly setup --yes` |
 | `token` | the hub refused the token, or nothing answered. Get a new token from the owner |
-| `hook` | a repo's webhook is missing or drifted. `rly setup --repos <repo> --yes` |
+| `hook` | a repo's webhook is missing or drifted: `rly setup --repos <repo> --yes`. When gh isn't signed in, `gh auth login` first |
 | `delivery` | GitHub's last delivery failed. 401 means the secrets differ: `rly setup --yes`. No deliveries yet: ping it with the command given |
 | `mirror` | a warning: no mirror runs, so each `tail` and `wait` connects on its own |
 

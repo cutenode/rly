@@ -65,6 +65,8 @@ export interface FakeGitHub {
 	installed: boolean;
 	/** When false, gh's login has expired. */
 	authed: boolean;
+	/** When false, gh was never signed in, or was signed out. */
+	signedIn: boolean;
 	/** Makes ping requests fail. */
 	failPings: boolean;
 	addOwner(owner: string): void;
@@ -110,6 +112,7 @@ export function fakeCloud(): FakeCloud {
 		deliver: true,
 		installed: true,
 		authed: true,
+		signedIn: true,
 		failPings: false,
 		addOwner(owner) {
 			github.hooks.set(owner, []);
@@ -218,6 +221,15 @@ export function fakeCloud(): FakeCloud {
 	}
 
 	async function gh(args: string[], input: string | undefined): Promise<ProcResult> {
+		if (!github.signedIn) {
+			// What gh 2.x prints, and its exit code, when it has no login. No request is made.
+			return {
+				code: 4,
+				stdout: "",
+				stderr:
+					"To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n",
+			};
+		}
 		if (!github.authed) return ghError(401, "Bad credentials");
 		const method = args[args.indexOf("--method") + 1] ?? "GET";
 		const path = args[3] ?? "";

@@ -185,6 +185,24 @@ describe("rly doctor on the owner's machine", () => {
 		]);
 	});
 
+	it("should say how to sign gh in when it has no login at all", async () => {
+		// Arrange
+		cloud.github.signedIn = false;
+
+		// Act
+		const { report } = await doctor();
+
+		// Assert
+		expect(report.checks).toContainEqual({
+			name: "hook",
+			repo: "cutenode/nodevu",
+			status: "fail",
+			detail: "gh isn't signed in to GitHub",
+			fix: "Run `gh auth login`",
+			hub,
+		});
+	});
+
 	it("should suggest a ping for a hook with no deliveries yet", async () => {
 		// Arrange
 		const [hook] = cloud.github.hooksOf("repos/cutenode/nodevu");

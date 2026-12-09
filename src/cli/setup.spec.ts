@@ -606,6 +606,25 @@ describe("rly setup when things are slow or broken", () => {
 		]);
 	});
 
+	it("should say how to sign gh in when it has no login at all", async () => {
+		// Arrange
+		cloud.github.signedIn = false;
+
+		// Act
+		const result = await setup(["--repos", "cutenode/nodevu", "--yes", "--json"]);
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(result.json<SetupResult>().hooks).toEqual([
+			{
+				repo: "cutenode/nodevu",
+				status: "failed",
+				error: "gh isn't signed in to GitHub",
+				fix: "Run `gh auth login`",
+			},
+		]);
+	});
+
 	it("should say so when wrangler writes no deploy output", async () => {
 		// Arrange
 		cloud.cloudflare.writeOutput = false;

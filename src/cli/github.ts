@@ -150,6 +150,9 @@ async function gh(
 			fix: "Install it from https://cli.github.com, then run `gh auth login`",
 		});
 	}
+	if (result.code === signedOutCode) {
+		throw new CliError("gh isn't signed in to GitHub", { why: tail(result, 2), fix: signIn });
+	}
 	const status = Number(/\(HTTP (\d+)\)/.exec(result.stderr)?.[1]);
 	throw new CliError(`GitHub refused ${method} ${path}`, {
 		why: tail(result, 2),
@@ -157,8 +160,12 @@ async function gh(
 	});
 }
 
+/** gh exits 4, with no HTTP status, when it has no login at all. */
+const signedOutCode = 4;
+const signIn = "Run `gh auth login`";
+
 function ghFix(target: HookTarget, status: number): string {
-	if (status === 401) return "Run `gh auth login`";
+	if (status === 401) return signIn;
 	// GitHub answers 404 rather than 403 when the token can't see hooks.
 	const refused = [403, 404].includes(status);
 	if (target.org && refused) {
