@@ -1,0 +1,9 @@
+{
+	"$schema": "./node_modules/oxfmt/configuration_schema.json",
+	"ignorePatterns": [
+		"*.md",
+		"test/fixtures/**",
+		"src/hub/worker-configuration.d.ts",
+		"src/events/kinds/index.ts"
+	]
+}

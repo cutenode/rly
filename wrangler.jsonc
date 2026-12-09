@@ -1,0 +1,14 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "rly",
+	"main": "src/hub/worker.ts",
+	"compatibility_date": "2026-12-01",
+	"durable_objects": {
+		"bindings": [{ "name": "HUB", "class_name": "RlyHub" }],
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["RlyHub"] }],
+	"observability": {
+		"enabled": true,
+		"traces": { "enabled": true },
+	},
+}

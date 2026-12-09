@@ -1,0 +1,53 @@
+{
+	"name": "@cutenode/rly",
+	"version": "0.0.0",
+	"description": "GitHub webhooks for local agents, through a hub on your own Cloudflare account",
+	"license": "MIT",
+	"repository": "github:cutenode/rly",
+	"bin": {
+		"rly": "dist/cli/main.js"
+	},
+	"files": [
+		"dist",
+		"src/hub",
+		"src/events",
+		"wrangler.jsonc"
+	],
+	"type": "module",
+	"scripts": {
+		"dev": "wrangler dev",
+		"build": "tsc -p tsconfig.build.json",
+		"check": "pnpm gen --check && oxfmt --check && oxlint --deny-warnings && tsc -p . && tsc -p src/hub && vitest run --coverage",
+		"deploy": "wrangler deploy",
+		"gen": "node scripts/gen-kinds.ts",
+		"types": "wrangler types src/hub/worker-configuration.d.ts",
+		"test": "vitest run",
+		"coverage": "vitest run --coverage",
+		"lint": "oxlint --deny-warnings",
+		"format": "oxfmt",
+		"prepack": "pnpm build"
+	},
+	"dependencies": {
+		"@octokit/webhooks-methods": "^6.0.0",
+		"commander": "^15.1.0",
+		"evlog": "^2.39.0",
+		"valibot": "^1.6.0",
+		"ws": "^8.23.1"
+	},
+	"devDependencies": {
+		"@cloudflare/vitest-plugin": "^1.10.3",
+		"@octokit/webhooks": "^14.3.0",
+		"@types/node": "^26.6.11",
+		"@types/ws": "^8.18.2",
+		"@vitest/coverage-istanbul": "^5.1.2",
+		"fast-check": "^4.11.0",
+		"oxfmt": "^0.81.0",
+		"oxlint": "^1.96.0",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.2",
+		"wrangler": "^4.171.0"
+	},
+	"engines": {
+		"node": ">=24"
+	}
+}
