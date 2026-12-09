@@ -1,0 +1,267 @@
+import {
+	evictDurableObject,
+	reset,
+	runDurableObjectAlarm,
+	runInDurableObject,
+} from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it } from "vitest";
+import { fixtures, type Fixture } from "../../test/fixtures/github.ts";
+import {
+	adminToken,
+	connect,
+	deliver,
+	deliverSeq,
+	hubFetch,
+	issueToken,
+	nextEvent,
+	readBacklog,
+} from "../../test/hub.ts";
+import { closeCodes, paths } from "../events/protocol.ts";
+import type { EventSummary } from "../events/summary.ts";
+import { retention } from "./store.ts";
+
+afterEach(async () => {
+	await reset();
+});
+
+describe("the event stream", () => {
+	it("should send live events to a client that asked for no backlog", async () => {
+		// Arrange
+		await deliver(fixtures["pull_request.opened"]);
+		const stream = await connect(await issueToken("laptop", ["*"]));
+		const { hello } = await readBacklog(stream);
+
+		// Act
+		await deliver(fixtures["workflow_run.completed"]);
+		const event = await nextEvent(stream);
+
+		// Assert
+		expect(hello).toEqual({ type: "hello", seq: 1, oldest: 1, replay: 0 });
+		expect(event).toMatchObject({ seq: 2, kind: "workflow_run", prs: [2], conclusion: "success" });
+	});
+
+	it("should replay what came after since, then carry on live", async () => {
+		// Arrange
+		const token = await issueToken("laptop", ["*"]);
+		for (const name of [
+			"pull_request.opened",
+			"check_run.completed",
+			"workflow_run.completed",
+		] as const) {
+			await deliver(fixtures[name]);
+		}
+
+		// Act
+		const stream = await connect(token, 1);
+		const { seqs } = await readBacklog(stream);
+		await deliver(fixtures["pull_request.closed"]);
+		const live = await nextEvent(stream);
+
+		// Assert
+		expect(seqs).toEqual([2, 3]);
+		expect(live.seq).toBe(4);
+	});
+
+	it("should send each token only its repos' events", async () => {
+		// Arrange
+		const token = await issueToken("v10101a", ["cutenode/*"]);
+		await deliver(fixtures["pull_request.opened"], { repo: "bnb/swipe" });
+		await deliver(fixtures["pull_request.opened"], { repo: "cutenode/nodevu" });
+
+		// Act
+		const stream = await connect(token, 0);
+		const { seqs } = await readBacklog(stream);
+		await deliver(fixtures["pull_request.closed"], { repo: "bnb/swipe" });
+		await deliver(fixtures["pull_request.closed"], { repo: "cutenode/nodevu" });
+		const live = await nextEvent(stream);
+
+		// Assert
+		expect(seqs).toEqual([2]);
+		expect(live).toMatchObject({ seq: 4, repo: "cutenode/nodevu" });
+	});
+
+	it("should replay everything when since is past the newest seq, as after a hub reset", async () => {
+		// Arrange
+		const token = await issueToken("laptop", ["*"]);
+		await deliver(fixtures["pull_request.opened"]);
+		await deliver(fixtures["pull_request.closed"]);
+
+		// Act
+		const { hello, seqs } = await readBacklog(await connect(token, 99));
+
+		// Assert
+		expect(hello.seq).toBe(2);
+		expect(seqs).toEqual([1, 2]);
+	});
+
+	it("should keep sockets and seq across an eviction", async () => {
+		// Arrange
+		const stream = await connect(await issueToken("laptop", ["*"]));
+		await readBacklog(stream);
+		await deliver(fixtures["pull_request.opened"]);
+		await nextEvent(stream);
+
+		// Act
+		await evictDurableObject(env.HUB.getByName("hub"));
+		await deliver(fixtures["pull_request.closed"]);
+		const afterEviction = await nextEvent(stream);
+
+		// Assert
+		expect(afterEviction.seq).toBe(2);
+	});
+
+	it("should answer ping with pong", async () => {
+		// Arrange
+		const { socket } = await connect(await issueToken("laptop", ["*"]));
+		const reply = new Promise<unknown>((resolve) => {
+			socket.addEventListener("message", ({ data }) => {
+				if (data === "pong") resolve(data);
+			});
+		});
+
+		// Act
+		socket.send("ping");
+
+		// Assert
+		expect(await reply).toBe("pong");
+	});
+
+	it("should refuse a missing or unknown token, a bad since and a plain GET", async () => {
+		// Arrange
+		await issueToken("laptop", ["*"]);
+		const upgrade = { Upgrade: "websocket" };
+
+		// Act
+		const missing = await hubFetch(paths.events, { headers: upgrade });
+		const unknown = await hubFetch(paths.events, {
+			headers: { ...upgrade, Authorization: "Bearer rly_nope" },
+		});
+		const token = await issueToken("desk", ["*"]);
+		const badSince = await hubFetch(`${paths.events}?since=-1`, {
+			headers: { ...upgrade, Authorization: `Bearer ${token}` },
+		});
+		const plain = await hubFetch(paths.events, { headers: { Authorization: `Bearer ${token}` } });
+
+		// Assert
+		expect([missing.status, unknown.status, badSince.status, plain.status]).toEqual([
+			401, 401, 400, 426,
+		]);
+	});
+});
+
+describe("token revocation", () => {
+	it("should close a revoked token's sockets and refuse it after", async () => {
+		// Arrange
+		const token = await issueToken("laptop", ["*"]);
+		const stream = await connect(token);
+
+		// Act
+		await hubFetch(`${paths.tokens}/laptop`, {
+			method: "DELETE",
+			headers: { Authorization: `Bearer ${adminToken}` },
+		});
+		const code = await stream.closed;
+		const retry = await hubFetch(paths.events, {
+			headers: { Upgrade: "websocket", Authorization: `Bearer ${token}` },
+		});
+
+		// Assert
+		expect(code).toBe(closeCodes.tokenRevoked);
+		expect(retry.status).toBe(401);
+	});
+
+	it("should retire the old value when a token is issued again", async () => {
+		// Arrange
+		const first = await issueToken("laptop", ["*"]);
+
+		// Act
+		const second = await issueToken("laptop", ["*"]);
+		const old = await hubFetch(paths.events, {
+			headers: { Upgrade: "websocket", Authorization: `Bearer ${first}` },
+		});
+
+		// Assert
+		expect(second).not.toBe(first);
+		expect(old.status).toBe(401);
+	});
+});
+
+describe("pull requests from branches", () => {
+	it("should file a workflow job under the pull request open on its branch", async () => {
+		// Arrange
+		await deliver(fixtures["pull_request.opened"]);
+
+		// Act
+		const seq = await deliverSeq(jobOnBranch("changes"));
+		const event = await eventAt(seq);
+
+		// Assert
+		expect(event.prs).toEqual([2]);
+	});
+
+	it("should forget the branch once the pull request closes", async () => {
+		// Arrange
+		await deliver(fixtures["pull_request.opened"]);
+		await deliver(fixtures["pull_request.closed"]);
+
+		// Act
+		const event = await eventAt(await deliverSeq(jobOnBranch("changes")));
+
+		// Assert
+		expect(event.prs).toEqual([]);
+	});
+
+	it("should never file the default branch under a pull request", async () => {
+		// Arrange
+		const fromForkMain = structuredClone(fixtures["pull_request.opened"]);
+		Object.assign(fromForkMain.payload.pull_request.head, { ref: "master" });
+		await deliver(fromForkMain);
+
+		// Act
+		const event = await eventAt(await deliverSeq(jobOnBranch("master")));
+
+		// Assert
+		expect(event.prs).toEqual([]);
+	});
+});
+
+describe("retention", () => {
+	it("should drop events older than 7 days when the alarm runs", async () => {
+		// Arrange
+		await deliver(fixtures["pull_request.opened"]);
+		await deliver(fixtures["pull_request.closed"]);
+		const hub = env.HUB.getByName("hub");
+		await runInDurableObject(hub, (_instance, state) => {
+			state.storage.sql.exec(
+				"UPDATE events SET received_at = ? WHERE seq = 1",
+				Date.now() - retention.maxAgeMs - 1,
+			);
+		});
+
+		// Act
+		const ran = await runDurableObjectAlarm(hub);
+		const { hello, seqs } = await readBacklog(await connect(await issueToken("laptop", ["*"]), 0));
+
+		// Assert
+		expect(ran).toBe(true);
+		expect(hello).toMatchObject({ seq: 2, oldest: 2 });
+		expect(seqs).toEqual([2]);
+	});
+});
+
+// Helpers
+
+function jobOnBranch(branch: string): Fixture {
+	const job = structuredClone(fixtures["workflow_job.completed"]);
+	job.payload.workflow_job.head_branch = branch;
+	return job;
+}
+
+async function eventAt(seq: number): Promise<EventSummary> {
+	const stream = await connect(await issueToken(`reader-${seq}`, ["*"]), seq - 1);
+	const { events } = await readBacklog(stream);
+	const [event] = events;
+	if (!event) throw new Error(`no event ${seq}`);
+	return event;
+}

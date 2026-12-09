@@ -1,0 +1,156 @@
+import { verify } from "@octokit/webhooks-methods";
+import { createError, parseError, type RequestLogger } from "evlog";
+import { initWorkersLogger, withEvlog } from "evlog/workers";
+import * as v from "valibot";
+import { paths } from "../events/protocol.ts";
+import type { RlyHub } from "./hub.ts";
+import { bearer, repoPatternPattern, sameSecret, tokenNamePattern } from "./tokens.ts";
+
+export { RlyHub } from "./hub.ts";
+
+initWorkersLogger({ env: { service: "rly-hub" } });
+
+type Hub = DurableObjectStub<RlyHub>;
+
+const payloadPath = new RegExp(`^${paths.events}/(\\d+)$`);
+const tokenPath = new RegExp(`^${paths.tokens}/([^/]+)$`);
+
+export default withEvlog<Env>(async (request, env, _ctx, log) => {
+	const url = new URL(request.url);
+	const hub = env.HUB.getByName("hub");
+	try {
+		if (url.pathname === paths.webhook) return await receiveWebhook(request, env, hub, log);
+		if (url.pathname === paths.events) return await hub.fetch(request);
+		const seq = payloadPath.exec(url.pathname)?.[1];
+		if (seq !== undefined && request.method === "GET") {
+			return await hub.payload(bearer(request), Number(seq));
+		}
+		if (url.pathname === paths.tokens || tokenPath.test(url.pathname)) {
+			return await manageTokens(request, url, env, hub, log);
+		}
+		throw createError({ message: "not found", status: 404 });
+	} catch (error) {
+		return errorResponse(error, log);
+	}
+});
+
+async function receiveWebhook(
+	request: Request,
+	env: Env,
+	hub: Hub,
+	log: RequestLogger,
+): Promise<Response> {
+	if (request.method !== "POST") throw createError({ message: "webhooks are POSTed", status: 405 });
+	if (!env.WEBHOOK_SECRET) {
+		throw createError({
+			message: "the hub has no webhook secret",
+			status: 503,
+			why: "WEBHOOK_SECRET isn't set on this Worker",
+			fix: "Set it with `wrangler secret put WEBHOOK_SECRET`, using the same value as the GitHub webhook",
+		});
+	}
+	const kind = request.headers.get("X-GitHub-Event");
+	const delivery = request.headers.get("X-GitHub-Delivery");
+	const signature = request.headers.get("X-Hub-Signature-256");
+	log.set({ webhook: { kind, delivery } });
+	if (!kind || !delivery) {
+		throw createError({
+			message: "not a GitHub delivery",
+			status: 400,
+			why: "X-GitHub-Event or X-GitHub-Delivery is missing",
+		});
+	}
+	if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
+		throw createError({
+			message: "deliveries must be JSON",
+			status: 415,
+			fix: "Set the webhook's content type to application/json",
+		});
+	}
+	const body = await request.text();
+	if (!signature || !(await signatureMatches(env.WEBHOOK_SECRET, body, signature))) {
+		throw createError({
+			message: "signature mismatch",
+			status: 401,
+			why: "X-Hub-Signature-256 is missing or wasn't made with this hub's secret",
+			fix: "Give the webhook the same secret as the Worker's WEBHOOK_SECRET",
+		});
+	}
+	const result = await hub.ingest(kind, delivery, body);
+	if (!result.ok) throw createError({ message: "the payload isn't valid JSON", status: 400 });
+	log.set({
+		webhook: { seq: result.seq, duplicate: result.duplicate, delivered: result.delivered },
+	});
+	if (!result.payloadKept) log.warn("payload too big to keep, stored its summary only");
+	return Response.json({ seq: result.seq, duplicate: result.duplicate }, { status: 202 });
+}
+
+/** octokit's verify uses crypto.subtle.verify, which compares in constant time. It throws on non-hex input. */
+async function signatureMatches(secret: string, body: string, signature: string): Promise<boolean> {
+	if (!/^sha256=[\da-f]{64}$/i.test(signature)) return false;
+	return verify(secret, body, signature);
+}
+
+const tokenBody = v.object({
+	repos: v.pipe(v.array(v.pipe(v.string(), v.regex(repoPatternPattern))), v.minLength(1)),
+});
+
+async function manageTokens(
+	request: Request,
+	url: URL,
+	env: Env,
+	hub: Hub,
+	log: RequestLogger,
+): Promise<Response> {
+	if (!env.ADMIN_TOKEN) {
+		throw createError({
+			message: "token management is off",
+			status: 503,
+			why: "ADMIN_TOKEN isn't set on this Worker",
+			fix: "Set it with `wrangler secret put ADMIN_TOKEN`",
+		});
+	}
+	const given = bearer(request);
+	if (given === undefined || !(await sameSecret(given, env.ADMIN_TOKEN))) {
+		throw createError({ message: "admin token required", status: 401 });
+	}
+	if (url.pathname === paths.tokens) {
+		if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
+		return Response.json(await hub.tokens());
+	}
+	const name = decodeURIComponent(tokenPath.exec(url.pathname)?.[1] ?? "");
+	if (!tokenNamePattern.test(name)) {
+		throw createError({
+			message: `bad token name "${name}"`,
+			status: 400,
+			fix: "Use letters, digits, '.', '_' and '-', up to 64 characters",
+		});
+	}
+	log.set({ admin: { token: name, method: request.method } });
+	if (request.method === "PUT") {
+		const parsed = v.safeParse(tokenBody, await request.json().catch(() => undefined));
+		if (!parsed.success) {
+			throw createError({
+				message: "bad token body",
+				status: 400,
+				fix: 'Send {"repos": ["owner/name", "owner/*" or "*"]}',
+			});
+		}
+		return Response.json(await hub.putToken({ name, repos: parsed.output.repos }));
+	}
+	if (request.method === "DELETE") {
+		if (!(await hub.removeToken(name)))
+			throw createError({ message: `no token "${name}"`, status: 404 });
+		return new Response(null, { status: 204 });
+	}
+	throw createError({ message: "use PUT or DELETE", status: 405 });
+}
+
+function errorResponse(error: unknown, log: RequestLogger): Response {
+	const parsed = parseError(error);
+	if (parsed.status >= 500) log.error(error instanceof Error ? error : String(error));
+	return Response.json(
+		{ error: parsed.message, why: parsed.why, fix: parsed.fix },
+		{ status: parsed.status },
+	);
+}

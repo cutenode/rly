@@ -1,0 +1,62 @@
+import * as v from "valibot";
+import type { EventSummary } from "./summary.ts";
+
+/** Routes the hub serves. Clients and the hub both build URLs from these. */
+export const paths = {
+	/** GitHub posts deliveries here. */
+	webhook: "/webhook",
+	/** WebSocket stream of summaries; `GET /events/<seq>` returns one full payload. */
+	events: "/events",
+	/** Owner-only token management, authorized by ADMIN_TOKEN. */
+	tokens: "/admin/tokens",
+} as const;
+
+/** Clients send this text frame to check the socket; the hub answers `pong` without waking up. */
+export const ping = "ping";
+export const pong = "pong";
+
+/** Close codes the hub uses. Clients stop reconnecting on these. */
+export const closeCodes = { tokenRevoked: 4001 } as const;
+
+const eventSummarySchema: v.GenericSchema<EventSummary> = v.object({
+	seq: v.number(),
+	at: v.string(),
+	delivery: v.string(),
+	kind: v.string(),
+	action: v.optional(v.string()),
+	repo: v.optional(v.string()),
+	org: v.optional(v.string()),
+	prs: v.array(v.number()),
+	issue: v.optional(v.number()),
+	sha: v.optional(v.string()),
+	branch: v.optional(v.string()),
+	name: v.optional(v.string()),
+	id: v.optional(v.number()),
+	status: v.optional(v.string()),
+	conclusion: v.optional(v.string()),
+	url: v.optional(v.string()),
+	actor: v.optional(v.string()),
+});
+
+const frameSchema = v.variant("type", [
+	/**
+	 * First frame on every connection. `seq` is the newest event the hub holds (0 when empty)
+	 * and `oldest` the oldest it still keeps (`seq + 1` when empty). `replay` backlog
+	 * events follow before live ones. A `since` above `seq` means the hub was reset, and it
+	 * replays everything it has.
+	 */
+	v.object({ type: v.literal("hello"), seq: v.number(), oldest: v.number(), replay: v.number() }),
+	v.object({ type: v.literal("event"), event: eventSummarySchema }),
+]);
+
+/** Every frame the hub sends, as JSON text. */
+export type HubFrame = v.InferOutput<typeof frameSchema>;
+
+export function parseFrame(text: string): HubFrame | undefined {
+	try {
+		const result = v.safeParse(frameSchema, JSON.parse(text));
+		return result.success ? result.output : undefined;
+	} catch {
+		return undefined;
+	}
+}
