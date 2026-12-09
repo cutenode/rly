@@ -63,7 +63,10 @@ export default defineCommand<SetupFlags>({
 				{ hub: flags.connect.replace(/\/+$/, ""), token },
 				parseDuration(flags.timeout),
 			);
-			context.output(joined, `connected to ${joined.hub}, saved to ${joined.config}\n`);
+			const kept = joined.ownHub
+				? `. You still own ${joined.ownHub}, which rly tokens manages`
+				: "";
+			context.output(joined, `connected to ${joined.hub}, saved to ${joined.config}${kept}\n`);
 			return exitCodes.ok;
 		}
 		const result = await setupOwner(context, {

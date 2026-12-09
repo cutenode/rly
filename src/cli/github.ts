@@ -43,6 +43,14 @@ export interface Hook {
 	config: { url?: string; content_type?: string; insecure_ssl?: string };
 }
 
+export interface Delivery {
+	id: number;
+	delivered_at: string;
+	status_code: number;
+	status: string;
+	event: string;
+}
+
 export interface HookResult {
 	repo: string;
 	id: number;
@@ -104,6 +112,20 @@ export async function ensureHook(
 /** Asks GitHub to send the hook a ping event. */
 export async function pingHook(io: Io, target: HookTarget, id: number): Promise<void> {
 	await gh(io, target, "POST", `${target.path}/${id}/pings`);
+}
+
+export async function lastDelivery(
+	io: Io,
+	target: HookTarget,
+	id: number,
+): Promise<Delivery | undefined> {
+	const deliveries = (await gh(
+		io,
+		target,
+		"GET",
+		`${target.path}/${id}/deliveries?per_page=1`,
+	)) as Delivery[];
+	return deliveries[0];
 }
 
 /** `gh api`, with the body on stdin so the secret never shows up in a process list. */

@@ -143,11 +143,11 @@ describe("when the hub isn't there", () => {
 		const ownerBlock = { workerName: "rly", webhookSecret: "x", adminToken: "y", repos: [] };
 		await writeConfig(
 			{ config: down.configDir, state: down.stateDir },
-			{ hub: "http://127.0.0.1:9", owner: ownerBlock },
+			{ owner: { ...ownerBlock, hub: "http://127.0.0.1:9" } },
 		);
 		await writeConfig(
 			{ config: notHub.configDir, state: notHub.stateDir },
-			{ hub: other.url, owner: ownerBlock },
+			{ owner: { ...ownerBlock, hub: other.url } },
 		);
 
 		// Act
@@ -167,7 +167,7 @@ describe("with an admin token the hub doesn't know", () => {
 		const stale = await makeHome();
 		await writeConfig(
 			{ config: stale.configDir, state: stale.stateDir },
-			{ hub, owner: { workerName: "rly", webhookSecret: "x", adminToken: "wrong", repos: [] } },
+			{ owner: { hub, workerName: "rly", webhookSecret: "x", adminToken: "wrong", repos: [] } },
 		);
 
 		// Act

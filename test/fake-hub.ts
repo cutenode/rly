@@ -1,6 +1,6 @@
 // A stand-in hub for CLI tests: the same wire format as src/hub, with knobs for the
 // failures the client has to survive. Hub behavior itself is tested against the real one.
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import { closeCodes, ping, pong, type HubFrame } from "../src/events/protocol.ts";
@@ -24,6 +24,8 @@ export interface FakeHub {
 	/** Forget everything and start seqs over, as a new hub would. */
 	reset(): void;
 	answerPings: boolean;
+	/** Every request it got, sockets included: method, path and Authorization header. */
+	requests: { method: string; path: string; authorization?: string }[];
 	close(): Promise<void>;
 }
 
@@ -32,11 +34,19 @@ export async function startFakeHub(): Promise<FakeHub> {
 	let latest = 0;
 	let instance = 1;
 	const sockets = new Set<WebSocket>();
-	const server: Server = createServer((_request, response) => {
+	const record = (request: IncomingMessage) =>
+		hub.requests.push({
+			method: request.method ?? "",
+			path: request.url ?? "",
+			...(request.headers.authorization && { authorization: request.headers.authorization }),
+		});
+	const server: Server = createServer((request, response) => {
+		record(request);
 		response.writeHead(404).end();
 	});
 	const wss = new WebSocketServer({ noServer: true });
 	server.on("upgrade", (request, socket, head) => {
+		record(request);
 		const url = new URL(request.url ?? "/", "http://hub");
 		if (url.pathname !== "/events") {
 			socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
@@ -76,6 +86,7 @@ export async function startFakeHub(): Promise<FakeHub> {
 	const hub: FakeHub = {
 		url: `http://127.0.0.1:${port}`,
 		connections: [],
+		requests: [],
 		answerPings: true,
 		push(fields = {}) {
 			latest += 1;

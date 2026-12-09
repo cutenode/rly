@@ -25,7 +25,10 @@ export type HookOutcome =
 	| { repo: string; status: "failed"; error: string; fix?: string };
 
 export interface SetupResult {
+	/** The hub setup deployed, which this machine owns. */
 	hub: string;
+	/** The hub this machine's tail, wait and mirror read. Another one after `setup --connect`. */
+	reads: string | undefined;
 	worker: string;
 	accountId: string;
 	version: string;
@@ -70,10 +73,8 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 		adminToken: owner?.adminToken ?? randomBytes(32).toString("hex"),
 	};
 	const tokenName = owner?.tokenName ?? machineTokenName();
-	let saved: Config = {
-		...config,
-		owner: { workerName: name, accountId, ...secrets, repos, tokenName },
-	};
+	const ownerBlock = { ...owner, workerName: name, accountId, ...secrets, repos, tokenName };
+	let saved: Config = { ...config, owner: ownerBlock };
 	await writeConfig(dirs, saved);
 
 	context.status({ message: `deploying the hub as ${name}`, step: "deploy" });
@@ -87,7 +88,13 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 
 	const admin: Admin = { hub, adminToken: secrets.adminToken };
 	const token = await machineToken(context, admin, saved, tokenName, repos, options.timeoutMs);
-	saved = { ...saved, hub, token: token.value };
+	// The machine reads its own hub unless it joined another with --connect.
+	const readsOwnHub = config.hub === undefined || config.hub === owner?.hub || config.hub === hub;
+	saved = {
+		...saved,
+		...(readsOwnHub && { hub, token: token.value }),
+		owner: { ...ownerBlock, hub, token: token.value },
+	};
 	const configPath = await writeConfig(dirs, saved);
 
 	const webhook = hub + paths.webhook;
@@ -126,6 +133,7 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 	log({ setup: { hub, worker: name, repos, hooks } });
 	return {
 		hub,
+		reads: saved.hub,
 		worker: name,
 		accountId,
 		version: health.version,
@@ -140,11 +148,19 @@ export async function connect(
 	context: Context,
 	connection: Connection,
 	timeoutMs: number,
-): Promise<{ hub: string; hubId: string; seq: number; config: string }> {
+): Promise<{ hub: string; hubId: string; seq: number; ownHub?: string; config: string }> {
 	const ready = await checkConnection(connection, context.io.signal, timeoutMs);
 	const config = await readConfig(context.dirs);
 	const path = await writeConfig(context.dirs, { ...config, ...connection });
-	return { hub: connection.hub, hubId: ready.hubId, seq: ready.seq, config: path };
+	// The owner block, and the hub it points at, stay as they were. Only the hub read changes.
+	const ownHub = config.owner?.hub;
+	return {
+		hub: connection.hub,
+		hubId: ready.hubId,
+		seq: ready.seq,
+		...(ownHub && { ownHub }),
+		config: path,
+	};
 }
 
 async function chooseRepos(context: Context, given: string[]): Promise<string[]> {
@@ -213,16 +229,17 @@ async function machineToken(
 		current !== undefined &&
 		current.repos.length === repos.length &&
 		repos.every((repo) => current.repos.includes(repo));
-	if (sameRepos && config.hub === admin.hub && config.token) {
+	const known = config.owner?.hub === admin.hub ? config.owner.token : undefined;
+	if (sameRepos && known) {
 		const works = await checkConnection(
-			{ hub: admin.hub, token: config.token },
+			{ hub: admin.hub, token: known },
 			context.io.signal,
 			timeoutMs,
 		).then(
 			() => true,
 			() => false,
 		);
-		if (works) return { value: config.token, issued: false };
+		if (works) return { value: known, issued: false };
 	}
 	const issued = await putToken(admin, name, repos);
 	context.status({ message: `issued token ${name} for this machine`, step: "token", name });

@@ -27,10 +27,15 @@ const configSchema = v.object({
 	token: v.optional(v.string()),
 	/**
 	 * Only on the hub owner's machine, written by `rly setup`. The webhook secret and
-	 * admin token never leave this file and the Worker's secrets.
+	 * admin token never leave this file and the Worker's secrets. The top-level hub is the
+	 * one this machine reads, which can be someone else's after `setup --connect`.
 	 */
 	owner: v.optional(
 		v.object({
+			/** The hub setup deployed. The admin token only ever goes here. */
+			hub: v.optional(v.pipe(v.string(), v.url())),
+			/** This machine's token on that hub, which setup uses to watch for pings. */
+			token: v.optional(v.string()),
 			workerName: v.string(),
 			accountId: v.optional(v.string()),
 			webhookSecret: v.string(),

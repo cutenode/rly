@@ -45,7 +45,7 @@ Adding a name that exists replaces its token.
 npx @cutenode/rly setup --connect https://rly.example.workers.dev --token rly_…
 ```
 
-It checks the hub says hello to that token, then saves both to config.json.
+It checks the hub says hello to that token, then saves both to config.json. On a machine that also owns a hub, `tail`, `wait` and `mirror` read the joined hub from then on, while `rly tokens` and `rly setup` keep using the hub you deployed, which config.json keeps under `owner.hub`. The admin token only ever goes to that one. `rly doctor` checks both and says which is which.
 
 ## The client
 
@@ -66,6 +66,7 @@ Run one `rly mirror` per machine. It holds the only connection to the hub and wr
 | `rly mirror` | keeps the connection and writes the files below. `--since 0` backfills what the hub has |
 | `rly tail` | prints matching events until stopped. Built for Claude Code's Monitor: `rly tail --json --pr 874` |
 | `rly wait` | prints the first matching event and exits. `--timeout` defaults to 30m, up to 24d |
+| `rly doctor` | checks Cloudflare sign-in, the deploy, its secrets, your token, each hook and its last delivery, and the mirror. Each problem comes with the command that fixes it. `--json` gives `{ok, hubs: {own, reads}, checks: [{name, status, detail, fix, hub, repo}]}` |
 
 `tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind` and `--action`, each repeatable or comma-separated. `--since` takes a seq or a duration (`10m`), so an agent that just pushed can catch an event that beat it to the wait:
 

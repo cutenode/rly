@@ -4,11 +4,13 @@ import { emitterEventNames } from "@octokit/webhooks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeHome, runCli, type CliHome } from "../../test/cli.ts";
 import { fakeCloud, type FakeCloud } from "../../test/fake-cloud.ts";
-import { startFakeHub } from "../../test/fake-hub.ts";
+import { goodToken, startFakeHub } from "../../test/fake-hub.ts";
+import type { TokenInfo } from "../events/protocol.ts";
 import { checkConnection } from "./client.ts";
 import { writeConfig, type Config } from "./config.ts";
 import { hookEvents } from "./github.ts";
 import { fetchHealth } from "./hub-api.ts";
+import type { Report } from "./doctor.ts";
 import type { SetupResult } from "./setup.ts";
 import { machineTokenName } from "./setup.ts";
 import { tokenCreationUrl, wranglerVersion } from "./wrangler.ts";
@@ -436,9 +438,11 @@ describe("rly setup when things are slow or broken", () => {
 		const first = (
 			await setup(["--repos", "cutenode/nodevu", "--yes", "--json"])
 		).json<SetupResult>();
+		const config = await savedConfig();
+		if (!config.owner) throw new Error("no owner");
 		await writeConfig(
 			{ config: home.configDir, state: home.stateDir },
-			{ ...(await savedConfig()), token: "rly_not-the-real-one" },
+			{ ...config, owner: { ...config.owner, token: "rly_not-the-real-one" } },
 		);
 
 		// Act
@@ -446,7 +450,7 @@ describe("rly setup when things are slow or broken", () => {
 
 		// Assert
 		expect(again.json<SetupResult>().token).toEqual({ name: first.token.name, issued: true });
-		expect((await savedConfig()).token).not.toBe("rly_not-the-real-one");
+		expect((await savedConfig()).owner?.token).not.toBe("rly_not-the-real-one");
 	});
 
 	it("should say when what's deployed isn't a hub", async () => {
@@ -517,6 +521,43 @@ describe("rly setup when things are slow or broken", () => {
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("couldn't ping");
 		expect(Date.now() - started).toBeLessThan(5000);
+	});
+});
+
+describe("an owner who joins someone else's hub", () => {
+	it("should send the admin token only to the hub it deployed", async () => {
+		// Arrange
+		const own = (
+			await setup(["--repos", "cutenode/nodevu", "--yes", "--json"])
+		).json<SetupResult>();
+		const adminToken = (await savedConfig()).owner?.adminToken ?? "missing";
+		const other = await startFakeHub();
+
+		// Act
+		const joined = await setup(["--connect", other.url, "--token", goodToken, "--json"]);
+		const listed = await runCli(["tokens", "ls", "--json"], { home, exec: cloud.exec });
+		const checked = await runCli(["doctor", "--json"], { home, exec: cloud.exec });
+		const rerun = await setup(["--yes", "--json"]);
+		await other.close();
+
+		// Assert
+		expect(other.requests.filter((request) => request.authorization?.includes(adminToken))).toEqual(
+			[],
+		);
+		expect(other.requests.some((request) => request.path.startsWith("/admin"))).toBe(false);
+		expect(joined.json()).toMatchObject({ hub: other.url, ownHub: own.hub });
+		expect(listed.json<TokenInfo[]>().map((token) => token.name)).toEqual([own.token.name]);
+		expect(rerun.json<SetupResult>()).toMatchObject({ hub: own.hub, reads: other.url });
+		expect(await savedConfig()).toMatchObject({
+			hub: other.url,
+			token: goodToken,
+			owner: { hub: own.hub },
+		});
+		const report = checked.json<Report>();
+		expect(report.hubs).toEqual({ own: own.hub, reads: other.url });
+		expect(
+			report.checks.filter((check) => check.name === "deploy").map((check) => check.hub),
+		).toEqual([own.hub, other.url]);
 	});
 });
 
