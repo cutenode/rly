@@ -188,41 +188,100 @@ describe("token revocation", () => {
 });
 
 describe("pull requests from branches", () => {
-	it("should file a workflow job under the pull request open on its branch", async () => {
+	it("should file a failed job under the pull request open on its branch", async () => {
 		// Arrange
-		await deliver(fixtures["pull_request.opened"]);
+		await deliver(pullRequest(2, "changes", base));
+		await deliver(runOn(100, "changes", base), { repo: base });
 
 		// Act
-		const seq = await deliverSeq(jobOnBranch("changes"));
-		const event = await eventAt(seq);
+		const job = await eventAt(await deliverSeq(failedJob(100, "changes")));
 
 		// Assert
-		expect(event.prs).toEqual([2]);
+		expect(job.prs).toEqual([2]);
+	});
+
+	it("should file same-named branches in a fork and in the repo under their own pull requests", async () => {
+		// Arrange
+		await deliver(pullRequest(10, "bnb/foo", base));
+		await deliver(pullRequest(11, "bnb/foo", "evil/fork"));
+
+		// Act
+		const ourRun = await eventAt(await deliverSeq(runOn(100, "bnb/foo", base), { repo: base }));
+		const forkRun = await eventAt(
+			await deliverSeq(runOn(101, "bnb/foo", "evil/fork"), { repo: base }),
+		);
+		const ourJob = await eventAt(await deliverSeq(failedJob(100, "bnb/foo")));
+		const forkJob = await eventAt(await deliverSeq(failedJob(101, "bnb/foo")));
+
+		// Assert
+		expect([ourRun.prs, forkRun.prs]).toEqual([[10], [11]]);
+		expect([ourJob.prs, forkJob.prs]).toEqual([[10], [11]]);
+	});
+
+	it("should file a push to a pull request's branch under it", async () => {
+		// Arrange
+		await deliver(pullRequest(2, "changes", base));
+		const push = structuredClone(fixtures["push.branch"]);
+		Object.assign(push.payload, { ref: "refs/heads/changes" });
+
+		// Act
+		const pushed = await eventAt(await deliverSeq(push));
+
+		// Assert
+		expect(pushed.prs).toEqual([2]);
+	});
+
+	it("should not learn from a pull request whose fork was deleted", async () => {
+		// Arrange
+		await deliver(pullRequest(12, "bnb/foo", null));
+		await deliver(runOn(102, "bnb/foo", base), { repo: base });
+
+		// Act
+		const job = await eventAt(await deliverSeq(failedJob(102, "bnb/foo")));
+
+		// Assert
+		expect(job.prs).toEqual([]);
+	});
+
+	it("should leave prs empty for events it can't place on a branch", async () => {
+		// Arrange
+		const { repository: _repository, ...pingPayload } = fixtures.ping.payload;
+		const orgPing = {
+			kind: "ping",
+			payload: { ...pingPayload, organization: { login: "cutenode" } },
+		};
+
+		// Act
+		const tag = await eventAt(await deliverSeq(fixtures["push.tag-deleted"]));
+		const org = await eventAt(await deliverSeq(orgPing));
+		const run = await eventAt(await deliverSeq(runOn(103, "changes", null), { repo: base }));
+
+		// Assert
+		expect([tag.prs, org.prs, run.prs]).toEqual([[], [], []]);
+	});
+
+	it("should not file a job whose run it never saw", async () => {
+		// Arrange
+		await deliver(pullRequest(2, "changes", base));
+
+		// Act
+		const job = await eventAt(await deliverSeq(failedJob(999, "changes")));
+
+		// Assert
+		expect(job.prs).toEqual([]);
 	});
 
 	it("should forget the branch once the pull request closes", async () => {
 		// Arrange
-		await deliver(fixtures["pull_request.opened"]);
+		await deliver(pullRequest(2, "changes", base));
 		await deliver(fixtures["pull_request.closed"]);
+		await deliver(runOn(100, "changes", base), { repo: base });
 
 		// Act
-		const event = await eventAt(await deliverSeq(jobOnBranch("changes")));
+		const job = await eventAt(await deliverSeq(failedJob(100, "changes")));
 
 		// Assert
-		expect(event.prs).toEqual([]);
-	});
-
-	it("should never file the default branch under a pull request", async () => {
-		// Arrange
-		const fromForkMain = structuredClone(fixtures["pull_request.opened"]);
-		Object.assign(fromForkMain.payload.pull_request.head, { ref: "master" });
-		await deliver(fromForkMain);
-
-		// Act
-		const event = await eventAt(await deliverSeq(jobOnBranch("master")));
-
-		// Assert
-		expect(event.prs).toEqual([]);
+		expect(job.prs).toEqual([]);
 	});
 });
 
@@ -252,9 +311,38 @@ describe("retention", () => {
 
 // Helpers
 
-function jobOnBranch(branch: string): Fixture {
+/** The repo every fixture below is in. */
+const base = "Codertocat/Hello-World";
+
+function pullRequest(number: number, branch: string, headRepo: string | null): Fixture {
+	const opened = structuredClone(fixtures["pull_request.opened"]);
+	Object.assign(opened.payload.pull_request, { number });
+	Object.assign(opened.payload.pull_request.head, {
+		ref: branch,
+		repo:
+			headRepo === null ? null : { ...opened.payload.pull_request.head.repo, full_name: headRepo },
+	});
+	return opened;
+}
+
+/** A run for a fork's branch, like GitHub sends it: no pull requests listed. */
+function runOn(id: number, branch: string, headRepo: string | null): Fixture {
+	const run = structuredClone(fixtures["workflow_run.requested"]);
+	Object.assign(run.payload.workflow_run, {
+		id,
+		head_branch: branch,
+		pull_requests: [],
+		head_repository:
+			headRepo === null
+				? null
+				: { ...run.payload.workflow_run.head_repository, full_name: headRepo },
+	});
+	return run;
+}
+
+function failedJob(runId: number, branch: string): Fixture {
 	const job = structuredClone(fixtures["workflow_job.completed"]);
-	job.payload.workflow_job.head_branch = branch;
+	Object.assign(job.payload.workflow_job, { run_id: runId, head_branch: branch });
 	return job;
 }
 

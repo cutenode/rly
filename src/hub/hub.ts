@@ -4,16 +4,15 @@ import { inScope } from "../events/filter.ts";
 import { closeCodes, ping, pong, type HubFrame } from "../events/protocol.ts";
 import { summarize } from "../events/summarize.ts";
 import type { EventSummary } from "../events/summary.ts";
+import { linkPullRequests } from "./branches.ts";
 import {
 	bounds,
 	eventsAfter,
 	findDelivery,
 	insertEvent,
-	learnBranch,
 	maxStoredPayloadBytes,
 	migrate,
 	oldestReceivedAt,
-	prsForBranch,
 	prune,
 	retention,
 	storedPayload,
@@ -60,10 +59,7 @@ export class RlyHub extends DurableObject<Env> {
 		}
 		const now = Date.now();
 		const fields = summarize(kind, payload);
-		learnBranch(sql, fields, defaultBranchOf(payload), now);
-		if (fields.prs.length === 0 && fields.repo !== undefined && fields.branch !== undefined) {
-			fields.prs = prsForBranch(sql, fields.repo, fields.branch);
-		}
+		fields.prs = linkPullRequests(sql, fields, payload, now);
 		const payloadKept = compressed.byteLength <= maxStoredPayloadBytes;
 		const event = insertEvent(sql, {
 			delivery,
@@ -212,10 +208,6 @@ function send(socket: WebSocket, frame: HubFrame): void {
 
 function log(fields: Record<string, unknown>): void {
 	createLogger({ hub: fields }).emit();
-}
-
-function defaultBranchOf(payload: unknown): string | undefined {
-	return (payload as { repository?: { default_branch?: string } }).repository?.default_branch;
 }
 
 async function gzip(text: string): Promise<ArrayBuffer> {

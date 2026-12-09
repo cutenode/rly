@@ -19,12 +19,22 @@ export function migrate(sql: SqlStorage): void {
 		payload BLOB
 	)`);
 	sql.exec("CREATE INDEX IF NOT EXISTS events_received_at ON events (received_at)");
+	// head_repo is where the branch lives, so a fork's bnb/foo never claims ours.
 	sql.exec(`CREATE TABLE IF NOT EXISTS branch_prs (
 		repo TEXT NOT NULL,
+		head_repo TEXT NOT NULL,
 		branch TEXT NOT NULL,
 		pr INTEGER NOT NULL,
 		seen_at INTEGER NOT NULL,
-		PRIMARY KEY (repo, branch, pr)
+		PRIMARY KEY (repo, head_repo, branch, pr)
+	)`);
+	// Workflow jobs don't say where their branch lives. Their run does.
+	sql.exec(`CREATE TABLE IF NOT EXISTS run_heads (
+		repo TEXT NOT NULL,
+		run_id INTEGER NOT NULL,
+		head_repo TEXT NOT NULL,
+		seen_at INTEGER NOT NULL,
+		PRIMARY KEY (repo, run_id)
 	)`);
 	sql.exec(`CREATE TABLE IF NOT EXISTS tokens (
 		hash TEXT PRIMARY KEY,
@@ -129,6 +139,7 @@ export function prune(sql: SqlStorage, now: number, limits: Retention = retentio
 		)
 		.toArray().length;
 	sql.exec("DELETE FROM branch_prs WHERE seen_at < ?", cutoff);
+	sql.exec("DELETE FROM run_heads WHERE seen_at < ?", cutoff);
 	return dropped;
 }
 
@@ -146,44 +157,4 @@ export function storedPayload(sql: SqlStorage, seq: number): StoredPayload | und
 		)
 		.toArray()[0];
 	return row && { summary: toSummary(row), payload: row.payload };
-}
-
-/**
- * Remembers which pull requests a branch belongs to, from any event that names both.
- * Skips the repo's default branch: a fork's `main` would otherwise claim the base's.
- */
-export function learnBranch(
-	sql: SqlStorage,
-	fields: SummaryFields,
-	defaultBranch: string | undefined,
-	now: number,
-): void {
-	const { repo, branch, prs } = fields;
-	if (repo === undefined || branch === undefined || branch === defaultBranch) return;
-	const closed = fields.kind === "pull_request" && fields.action === "closed";
-	for (const pr of prs) {
-		if (closed) {
-			sql.exec("DELETE FROM branch_prs WHERE repo = ? AND branch = ? AND pr = ?", repo, branch, pr);
-		} else {
-			sql.exec(
-				`INSERT INTO branch_prs (repo, branch, pr, seen_at) VALUES (?, ?, ?, ?)
-				ON CONFLICT (repo, branch, pr) DO UPDATE SET seen_at = excluded.seen_at`,
-				repo,
-				branch,
-				pr,
-				now,
-			);
-		}
-	}
-}
-
-export function prsForBranch(sql: SqlStorage, repo: string, branch: string): number[] {
-	return sql
-		.exec<{ pr: number }>(
-			"SELECT pr FROM branch_prs WHERE repo = ? AND branch = ? ORDER BY pr",
-			repo,
-			branch,
-		)
-		.toArray()
-		.map((row) => row.pr);
 }

@@ -25,7 +25,7 @@ Each summary looks like this:
 {"seq":42,"at":"2026-12-09T15:04:05.000Z","delivery":"…","kind":"workflow_run","action":"completed","repo":"cutenode/nodevu","prs":[874],"sha":"…","branch":"bnb/fix","name":"CI","id":123,"status":"completed","conclusion":"failure","url":"…","actor":"bnb"}
 ```
 
-Fields GitHub doesn't send are left out, and `prs` is always there. Workflow jobs and check runs often come without pull request numbers, so the hub fills `prs` from branches it has seen pull requests for.
+Fields GitHub doesn't send are left out, and `prs` is always there. Workflow runs from forks and all workflow jobs come without pull request numbers, so the hub fills `prs` from pull requests it has seen on the same branch of the same head repo, so a fork's `bnb/foo` never lands on yours. A job is matched through its run, so subscribe the webhook to `workflow_run` as well as `workflow_job`.
 
 The socket's first frame is `{"type":"hello","seq":<newest>,"oldest":<oldest kept>,"replay":<backlog size>}`, then each event comes as `{"type":"event","event":{…}}`. If `oldest` is past your `since + 1`, retention dropped events you hadn't seen. Send `ping` to get `pong`. Close code 4001 means the token was revoked.
 
