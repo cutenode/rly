@@ -198,3 +198,21 @@ function fatalError(closed: Raw & { type: "closed" }, hub: string): CliError | u
 function log(fields: Record<string, unknown>): void {
 	createLogger({ client: fields }).emit();
 }
+
+/**
+ * Connects once to check a hub and token, and returns what the hub said hello with.
+ * Throws the hub's refusal, or a CliError when nothing answers within `timeoutMs`.
+ */
+export async function checkConnection(
+	connection: Connection,
+	signal: AbortSignal,
+	timeoutMs: number,
+): Promise<Ready> {
+	const stop = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+	for await (const item of subscribe({ ...connection, signal: stop })) {
+		if (item.type === "ready") return item;
+	}
+	throw new CliError(`couldn't reach the hub at ${connection.hub}`, {
+		fix: "Check the URL, then run `rly doctor`",
+	});
+}

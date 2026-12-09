@@ -543,6 +543,7 @@ function cli(argv: string[], env: Record<string, string> = {}) {
 		},
 		signal: stop.signal,
 		pid: process.pid,
+		exec: () => Promise.reject(new Error("these commands run no programs")),
 	}).then((code): Result => ({
 		code,
 		stdout,

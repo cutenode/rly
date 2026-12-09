@@ -16,7 +16,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "wrangler dev",
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsc -p tsconfig.build.json && node scripts/build-hub.ts",
 		"check": "pnpm gen --check && oxfmt --check && oxlint --deny-warnings && tsc -p . && tsc -p src/hub && vitest run --coverage",
 		"deploy": "wrangler deploy",
 		"gen": "node scripts/gen-index.ts",
@@ -43,6 +43,8 @@
 		"@types/ws": "^8.18.2",
 		"@vitest/coverage-istanbul": "^5.1.2",
 		"fast-check": "^4.11.0",
+		"jsonc-parser": "^3.3.1",
+		"miniflare": "5.20261201.0-beta",
 		"oxfmt": "^0.81.0",
 		"oxlint": "^1.96.0",
 		"typescript": "^7.0.2",

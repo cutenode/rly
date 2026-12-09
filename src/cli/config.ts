@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as v from "valibot";
@@ -37,14 +37,20 @@ const configSchema = v.object({
 			adminToken: v.string(),
 			/** Repos and orgs the hub's webhooks are on: `owner/name` or `owner/*`. */
 			repos: v.array(v.string()),
+			/** The name of this machine's client token, so a rerun can keep it. */
+			tokenName: v.optional(v.string()),
 		}),
 	),
 });
 
 export type Config = v.InferOutput<typeof configSchema>;
 
+export function configFile(dirs: Dirs): string {
+	return join(dirs.config, "config.json");
+}
+
 export async function readConfig(dirs: Dirs): Promise<Config> {
-	const file = join(dirs.config, "config.json");
+	const file = configFile(dirs);
 	let text: string;
 	try {
 		text = await readFile(file, "utf8");
@@ -58,6 +64,20 @@ export async function readConfig(dirs: Dirs): Promise<Config> {
 		});
 	}
 	return parsed.output;
+}
+
+/**
+ * Writes config.json readable only by you, since it can hold the hub's secrets. It goes
+ * to a temp file first, so a crash never leaves half a config.
+ */
+export async function writeConfig(dirs: Dirs, config: Config): Promise<string> {
+	const file = configFile(dirs);
+	await mkdir(dirs.config, { recursive: true, mode: 0o700 });
+	await writeFile(`${file}.tmp`, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+	// mode only applies to new files. One left by an earlier crash keeps its own.
+	await chmod(`${file}.tmp`, 0o600);
+	await rename(`${file}.tmp`, file);
+	return file;
 }
 
 export interface Connection {

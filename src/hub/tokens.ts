@@ -1,22 +1,6 @@
-/** What a client token may see. Stored per token and on each of its sockets. */
-export interface TokenScope {
-	name: string;
-	/** Repo patterns: `owner/name`, `owner/*` or `*`. */
-	repos: string[];
-}
-
-export interface TokenInfo extends TokenScope {
-	createdAt: string;
-	lastSeenAt?: string;
-}
+import type { TokenInfo, TokenScope } from "../events/protocol.ts";
 
 export const tokenPrefix = "rly_";
-
-/** A token name in a URL: letters, digits, `.`, `_` and `-`, starting with a letter or digit. */
-export const tokenNamePattern = /^[a-z\d][\w.-]{0,63}$/i;
-
-/** `owner/name`, `owner/*` or `*`. */
-export const repoPatternPattern = /^(\*|[\w.-]+\/(\*|[\w.-]+))$/;
 
 export function newToken(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(32));

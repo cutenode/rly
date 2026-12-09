@@ -2,7 +2,50 @@
 
 GitHub webhooks for local agents. You deploy a small hub to your own Cloudflare account, point your repos' webhooks at it, and every agent on your machine reads events from one local connection instead of polling GitHub.
 
-Work in progress: the hub and the local client work. One-command setup (`rly setup`, `rly tokens`, `rly doctor`, `rly guide`) is next.
+## Set up your own hub
+
+You need a Cloudflare account (the free plan is enough) and `gh` signed in as an admin of the repos.
+
+```sh
+npx @cutenode/rly setup --repos cutenode/nodevu,cutenode/* --yes
+```
+
+That deploys the hub to your account as a Worker named `rly` (`--name` to change it), sets its `WEBHOOK_SECRET` and `ADMIN_TOKEN`, adds a webhook to each repo (`owner/name`) or org (`owner/*`), pings each one and waits for the ping to come back through the hub. Then it gives this machine a token and saves everything to `~/.config/rly/config.json`, readable only by you. The secrets never leave that file and the Worker.
+
+Run it again whenever you like. It reuses the secrets and token, adds new repos to the ones it already has, and puts back any hook setting that drifted, the secret included. `--repos` is only needed the first time.
+
+| Flag | What it does |
+| --- | --- |
+| `--repos` | repos and orgs for webhooks, comma-separated or repeated |
+| `--yes` | asks nothing. Without it, setup asks before deploying when someone is at the terminal |
+| `--name` | the Worker's name, so its URL is `https://<name>.<subdomain>.workers.dev` |
+| `--account-id` | the Cloudflare account, when wrangler sees more than one |
+| `--timeout` | how long to wait for the hub, its secrets and the pings. Default 60s |
+| `--json` | prints the result as one JSON object |
+
+**Cloudflare sign-in:** `npx --yes wrangler@4.171.0 login` once in a browser, or `CLOUDFLARE_API_TOKEN`. A token needs **Account > Workers Scripts > Edit**, plus **Account > Account Settings > Read** so wrangler can find the account when you leave out `--account-id`. Durable Objects and secrets come with Workers Scripts. When neither is set up, setup prints a link to Cloudflare's token form with those filled in.
+
+**GitHub:** setup runs `gh api`, so `gh` must be signed in as an admin of each repo. Org hooks also need the `admin:org_hook` scope: `gh auth refresh -h github.com -s admin:org_hook`. Hooks get JSON deliveries for every event rly summarizes, plus `workflow_run`.
+
+### Tokens
+
+Each person or machine reading your hub gets its own token, scoped to repos and revocable on its own. These only work on the machine that ran setup.
+
+```sh
+rly tokens add v10101a --repos cutenode/*   # prints the token once
+rly tokens ls
+rly tokens rm v10101a                        # closes its connections too
+```
+
+Adding a name that exists replaces its token.
+
+## Join someone else's hub
+
+```sh
+npx @cutenode/rly setup --connect https://rly.example.workers.dev --token rly_…
+```
+
+It checks the hub says hello to that token, then saves both to config.json.
 
 ## The client
 
@@ -30,7 +73,7 @@ Run one `rly mirror` per machine. It holds the only connection to the hub and wr
 rly wait --pr 874 --kind workflow_run --action completed --since 5m --json
 ```
 
-Every command takes `--json`. stdout only ever carries events, as the summary lines above. Status and errors go to stderr, as JSON with `--json`: errors look like `{"error", "why", "fix"}`.
+Every command takes `--json`. stdout only carries events, as the summary lines above, or a command's result, like the token `tokens add` makes. Status and errors go to stderr, as JSON with `--json`: errors look like `{"error", "why", "fix"}`.
 
 | Exit code | Meaning |
 | --- | --- |

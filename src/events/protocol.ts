@@ -13,6 +13,29 @@ export const paths = {
 	tokens: "/admin/tokens",
 } as const;
 
+/** What a client token may see. Stored per token and on each of its sockets. */
+export interface TokenScope {
+	name: string;
+	/** Repo patterns: `owner/name`, `owner/*` or `*`. */
+	repos: string[];
+}
+
+export interface TokenInfo extends TokenScope {
+	createdAt: string;
+	lastSeenAt?: string;
+}
+
+/** A token name in a URL: letters, digits, `.`, `_` and `-`, starting with a letter or digit. */
+export const tokenNamePattern = /^[a-z\d][\w.-]{0,63}$/i;
+
+/** `owner/name`, `owner/*` or `*`. */
+export const repoPatternPattern = /^(\*|[\w.-]+\/(\*|[\w.-]+))$/;
+
+/** What the admin API returns when it creates or rotates a token. The token is shown only then. */
+export interface IssuedToken extends TokenScope {
+	token: string;
+}
+
 /** What `GET /health` returns. */
 export const healthSchema = v.object({
 	service: v.literal("rly"),

@@ -1,7 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { createLogger } from "evlog";
 import { inScope } from "../events/filter.ts";
-import { closeCodes, ping, pong, type HubFrame } from "../events/protocol.ts";
+import {
+	closeCodes,
+	ping,
+	pong,
+	type HubFrame,
+	type IssuedToken,
+	type TokenInfo,
+	type TokenScope,
+} from "../events/protocol.ts";
 import { summarize } from "../events/summarize.ts";
 import type { EventSummary } from "../events/summary.ts";
 import { linkPullRequests } from "./branches.ts";
@@ -28,8 +36,6 @@ import {
 	newToken,
 	saveToken,
 	touchToken,
-	type TokenInfo,
-	type TokenScope,
 } from "./tokens.ts";
 
 export type IngestResult =
@@ -145,7 +151,7 @@ export class RlyHub extends DurableObject<Env> {
 	}
 
 	/** Creates a token, or rotates it: the old value stops working and its sockets close. */
-	async putToken(scope: TokenScope): Promise<TokenScope & { token: string }> {
+	async putToken(scope: TokenScope): Promise<IssuedToken> {
 		const token = newToken();
 		saveToken(this.ctx.storage.sql, scope, await hashToken(token), Date.now());
 		this.closeSockets(scope.name);

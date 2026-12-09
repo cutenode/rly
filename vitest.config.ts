@@ -20,6 +20,7 @@ export default defineConfig({
 					name: "node",
 					include: ["src/cli/**/*.spec.ts", "src/events/**/*.spec.ts"],
 					setupFiles: ["test/setup-node.ts"],
+					globalSetup: ["test/build.ts"],
 				},
 			},
 		],

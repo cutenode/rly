@@ -1,0 +1,293 @@
+import { randomBytes } from "node:crypto";
+import { hostname } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createLogger } from "evlog";
+import { paths, type Health } from "../events/protocol.ts";
+import { checkConnection, subscribe } from "./client.ts";
+import type { Context } from "./command.ts";
+import { readConfig, writeConfig, type Config, type Connection } from "./config.ts";
+import { CliError, exitCodes } from "./errors.ts";
+import { ensureHook, hookTarget, pingHook, type HookResult, type HookTarget } from "./github.ts";
+import { fetchHealth, listTokens, putToken, type Admin } from "./hub-api.ts";
+import { chooseAccount, deployHub, notSignedIn, whoami } from "./wrangler.ts";
+
+export interface SetupOptions {
+	repos: string[];
+	yes: boolean;
+	name?: string;
+	accountId?: string;
+	/** How long to wait for new secrets to reach the hub, and then for the pings. */
+	timeoutMs: number;
+}
+
+export type HookOutcome =
+	| (HookResult & { ping: "received" | "missed" })
+	| { repo: string; status: "failed"; error: string; fix?: string };
+
+export interface SetupResult {
+	hub: string;
+	worker: string;
+	accountId: string;
+	version: string;
+	token: { name: string; issued: boolean };
+	hooks: HookOutcome[];
+	config: string;
+}
+
+const workerNamePattern = /^[a-z\d][a-z\d-]{0,62}$/;
+
+/**
+ * Deploys the hub, sets its secrets, issues this machine's token and puts a webhook on
+ * each repo or org. Every step checks what's already there first, so running it again
+ * fixes whatever drifted and changes nothing else.
+ */
+export async function setupOwner(context: Context, options: SetupOptions): Promise<SetupResult> {
+	const { io, dirs } = context;
+	const config = await readConfig(dirs);
+	const owner = config.owner;
+	const repos = await chooseRepos(context, [...(owner?.repos ?? []), ...options.repos]);
+	const targets = repos.map(hookTarget);
+	const name = options.name ?? owner?.workerName ?? "rly";
+	if (!workerNamePattern.test(name)) {
+		throw new CliError(`"${name}" can't be a Worker name`, {
+			fix: "Use lowercase letters, digits and dashes, up to 63 characters",
+			exitCode: exitCodes.usage,
+		});
+	}
+
+	const who = await whoami(io);
+	if (!who) throw notSignedIn(options.accountId);
+	const accountId = chooseAccount(who, options.accountId ?? owner?.accountId);
+	await confirm(
+		context,
+		options.yes,
+		`Deploy the hub as "${name}" and add webhooks to ${repos.join(", ")}?`,
+	);
+
+	// Saved before anything is deployed, so a run that fails halfway reuses them next time.
+	const secrets = {
+		webhookSecret: owner?.webhookSecret ?? randomBytes(32).toString("hex"),
+		adminToken: owner?.adminToken ?? randomBytes(32).toString("hex"),
+	};
+	const tokenName = owner?.tokenName ?? machineTokenName();
+	let saved: Config = {
+		...config,
+		owner: { workerName: name, accountId, ...secrets, repos, tokenName },
+	};
+	await writeConfig(dirs, saved);
+
+	context.status({ message: `deploying the hub as ${name}`, step: "deploy" });
+	const hub = await deployHub(
+		io,
+		{ name, accountId },
+		{ WEBHOOK_SECRET: secrets.webhookSecret, ADMIN_TOKEN: secrets.adminToken },
+	);
+	const health = await waitForSecrets(context, hub, options.timeoutMs);
+	context.status({ message: `hub ${health.version} is up at ${hub}`, step: "health", hub });
+
+	const admin: Admin = { hub, adminToken: secrets.adminToken };
+	const token = await machineToken(context, admin, saved, tokenName, repos, options.timeoutMs);
+	saved = { ...saved, hub, token: token.value };
+	const configPath = await writeConfig(dirs, saved);
+
+	const webhook = hub + paths.webhook;
+	const hooks: HookOutcome[] = [];
+	const made: { target: HookTarget; result: HookResult }[] = [];
+	for (const target of targets) {
+		try {
+			const result = await ensureHook(io, target, { url: webhook, secret: secrets.webhookSecret });
+			made.push({ target, result });
+			context.status({
+				message: `${target.spec}: hook ${result.id} ${result.status}`,
+				hook: result,
+			});
+		} catch (caught) {
+			// Usually a CliError with a fix. Anything else still fails just this repo.
+			const error = caught as Partial<CliError> & Error;
+			hooks.push({
+				repo: target.spec,
+				status: "failed",
+				error: error.message,
+				...(error.fix && { fix: error.fix }),
+			});
+			context.status({
+				message: `${target.spec}: ${error.message}`,
+				error: error.message,
+				fix: error.fix,
+			});
+		}
+	}
+	const received = await pingAll(context, { hub, token: token.value }, made, options.timeoutMs);
+	for (const { result } of made) {
+		const ping = received.has(result.id) ? "received" : "missed";
+		hooks.push({ ...result, ping });
+		context.status({ message: `${result.repo}: ping ${ping}`, repo: result.repo, ping });
+	}
+	log({ setup: { hub, worker: name, repos, hooks } });
+	return {
+		hub,
+		worker: name,
+		accountId,
+		version: health.version,
+		token: { name: tokenName, issued: token.issued },
+		hooks: hooks.toSorted((a, b) => repos.indexOf(a.repo) - repos.indexOf(b.repo)),
+		config: configPath,
+	};
+}
+
+/** Joins someone else's hub: checks the token gets a hello, then saves hub and token. */
+export async function connect(
+	context: Context,
+	connection: Connection,
+	timeoutMs: number,
+): Promise<{ hub: string; hubId: string; seq: number; config: string }> {
+	const ready = await checkConnection(connection, context.io.signal, timeoutMs);
+	const config = await readConfig(context.dirs);
+	const path = await writeConfig(context.dirs, { ...config, ...connection });
+	return { hub: connection.hub, hubId: ready.hubId, seq: ready.seq, config: path };
+}
+
+async function chooseRepos(context: Context, given: string[]): Promise<string[]> {
+	if (given.length === 0 && context.io.prompt) {
+		const answer = await context.io.prompt(
+			"Repos for the hub (owner/name or owner/*, comma-separated): ",
+		);
+		given = answer.split(",").map((repo) => repo.trim());
+	}
+	const repos = [...new Set(given.filter(Boolean))];
+	if (repos.length === 0) {
+		throw new CliError("no repos to set up", {
+			fix: "Pass --repos owner/name or --repos owner/*",
+			exitCode: exitCodes.usage,
+		});
+	}
+	return repos;
+}
+
+async function confirm(context: Context, yes: boolean, question: string): Promise<void> {
+	if (yes) return;
+	if (!context.io.prompt) {
+		throw new CliError("setup needs --yes when nobody is at the terminal", {
+			fix: "Pass --yes, with --repos",
+			exitCode: exitCodes.usage,
+		});
+	}
+	const answer = await context.io.prompt(`${question} [y/N] `);
+	if (!/^y(es)?$/i.test(answer.trim())) throw new CliError("stopped, nothing deployed");
+}
+
+/** Secrets take a moment to reach every Cloudflare location after wrangler sets them. */
+async function waitForSecrets(context: Context, hub: string, timeoutMs: number): Promise<Health> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const health = await fetchHealth(hub, context.io.signal).catch((error: unknown) => {
+			// A brand-new workers.dev name can take a few seconds to resolve.
+			if (Date.now() < deadline) return undefined;
+			throw error;
+		});
+		if (health?.secrets.WEBHOOK_SECRET && health.secrets.ADMIN_TOKEN) return health;
+		if (Date.now() >= deadline) {
+			throw new CliError("the hub's secrets didn't take", {
+				why: `${paths.health} still says some aren't set`,
+				fix: "Run `rly setup --yes` again",
+			});
+		}
+		await sleep(1000, undefined, { signal: context.io.signal });
+	}
+}
+
+/**
+ * Keeps the token in config.json when it still works and covers the same repos. Issuing
+ * a new one would close this machine's running mirror.
+ */
+async function machineToken(
+	context: Context,
+	admin: Admin,
+	config: Config,
+	name: string,
+	repos: string[],
+	timeoutMs: number,
+): Promise<{ value: string; issued: boolean }> {
+	const current = (await listTokens(admin)).find((token) => token.name === name);
+	const sameRepos =
+		current !== undefined &&
+		current.repos.length === repos.length &&
+		repos.every((repo) => current.repos.includes(repo));
+	if (sameRepos && config.hub === admin.hub && config.token) {
+		const works = await checkConnection(
+			{ hub: admin.hub, token: config.token },
+			context.io.signal,
+			timeoutMs,
+		).then(
+			() => true,
+			() => false,
+		);
+		if (works) return { value: config.token, issued: false };
+	}
+	const issued = await putToken(admin, name, repos);
+	context.status({ message: `issued token ${name} for this machine`, step: "token", name });
+	return { value: issued.token, issued: true };
+}
+
+/** Pings every hook once the stream is open, then waits for each ping to come through the hub. */
+async function pingAll(
+	context: Context,
+	connection: Connection,
+	hooks: { target: HookTarget; result: HookResult }[],
+	timeoutMs: number,
+): Promise<Set<number>> {
+	const received = new Set<number>();
+	if (hooks.length === 0) return received;
+	const wanted = new Set(hooks.map(({ result }) => result.id));
+	const signal = AbortSignal.any([context.io.signal, AbortSignal.timeout(timeoutMs)]);
+	let pinged = false;
+	for await (const item of subscribe({ ...connection, signal })) {
+		if (item.type === "ready") {
+			// Ping once, on the first connection. A reconnect replays what it missed.
+			if (!pinged) await pingEach(context, hooks, wanted);
+			pinged = true;
+			if (wanted.size === 0) break;
+			continue;
+		}
+		const { event } = item;
+		if (event.kind === "ping" && event.id !== undefined && wanted.has(event.id)) {
+			received.add(event.id);
+			if (received.size === wanted.size) break;
+		}
+	}
+	return received;
+}
+
+/** Pings each hook, and stops waiting for the ones GitHub wouldn't ping. */
+async function pingEach(
+	context: Context,
+	hooks: { target: HookTarget; result: HookResult }[],
+	wanted: Set<number>,
+): Promise<void> {
+	for (const { target, result } of hooks) {
+		try {
+			await pingHook(context.io, target, result.id);
+		} catch (error) {
+			wanted.delete(result.id);
+			context.status({
+				message: `${target.spec}: couldn't ping: ${String(error)}`,
+				repo: target.spec,
+			});
+		}
+	}
+}
+
+/** A token name from this machine's name, which the hub's token names allow. */
+export function machineTokenName(name = hostname()): string {
+	const cleaned = name
+		.toLowerCase()
+		.replace(/\.local$/, "")
+		.replace(/[^a-z\d._-]+/g, "-")
+		.replace(/^[^a-z\d]+/, "")
+		.slice(0, 64);
+	return cleaned || "machine";
+}
+
+function log(fields: Record<string, unknown>): void {
+	createLogger(fields).emit();
+}

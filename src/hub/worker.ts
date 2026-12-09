@@ -3,9 +3,9 @@ import { createError, parseError, type RequestLogger } from "evlog";
 import { initWorkersLogger, withEvlog } from "evlog/workers";
 import * as v from "valibot";
 import pkg from "../../package.json" with { type: "json" };
-import { paths, type Health } from "../events/protocol.ts";
+import { paths, repoPatternPattern, tokenNamePattern, type Health } from "../events/protocol.ts";
 import type { RlyHub } from "./hub.ts";
-import { bearer, repoPatternPattern, sameSecret, tokenNamePattern } from "./tokens.ts";
+import { bearer, sameSecret } from "./tokens.ts";
 
 export { RlyHub } from "./hub.ts";
 

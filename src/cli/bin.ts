@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { createInterface } from "node:readline/promises";
 import { run } from "./main.ts";
+import { exec } from "./proc.ts";
 
 const stop = new AbortController();
 process.once("SIGINT", () => stop.abort());
@@ -11,5 +13,17 @@ const code = await run(process.argv.slice(2), {
 	env: process.env,
 	signal: stop.signal,
 	pid: process.pid,
+	exec,
+	// Questions only when a person is at the terminal. Agents pass flags instead.
+	...(process.stdin.isTTY && {
+		prompt: async (question: string) => {
+			const terminal = createInterface({ input: process.stdin, output: process.stderr });
+			try {
+				return await terminal.question(question);
+			} finally {
+				terminal.close();
+			}
+		},
+	}),
 });
 process.exit(code);
