@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { EventSummary } from "../events/summary.ts";
-import { maxAllBytes, maxIdleMs, resumedTargets, targets, tidy } from "./mirror.ts";
+import { appendLine, maxAllBytes, maxIdleMs, resumedTargets, targets, tidy } from "./mirror.ts";
 
 describe("targets", () => {
 	it("should file a pull request event by repo, PR and branch", () => {
@@ -64,13 +64,72 @@ describe("targets", () => {
 					conclusion: fc.option(fc.constantFrom("failure", "success", "cancelled"), {
 						nil: undefined,
 					}),
-					prs: fc.array(fc.nat()),
+					prs: fc.array(fc.integer({ min: 1 })),
 					branch: fc.option(fc.string({ minLength: 1 }), { nil: undefined }),
 				}),
 				(fields) => {
-					expect(targets(event(fields))[0]).toBe("all.jsonl");
+					expect(targets(event(fields))?.[0]).toBe("all.jsonl");
 				},
 			),
+		);
+	});
+});
+
+describe("targets with names off the wire", () => {
+	it("should refuse repos, orgs and PR numbers that aren't names", () => {
+		// Arrange
+		const hostile = [
+			event({ repo: "../../etc" }),
+			event({ repo: "cutenode/.." }),
+			event({ repo: "/etc/passwd" }),
+			event({ repo: undefined, org: "../etc" }),
+			event({ prs: [-1] }),
+			event({ prs: [1.5] }),
+		];
+
+		// Act
+		const files = hostile.map(targets);
+
+		// Assert
+		expect(files).toEqual(hostile.map(() => undefined));
+	});
+
+	it("should keep a branch with slashes and dots in one file name", () => {
+		// Act
+		const files = targets(event({ branch: "a/../../b" }));
+
+		// Assert
+		expect(files).toContain("cutenode/nodevu/branch-a%2F..%2F..%2Fb.jsonl");
+	});
+});
+
+describe("appendLine", () => {
+	it("should write nothing when any path leaves the folder", async () => {
+		// Arrange
+		const root = await mkdtemp(join(tmpdir(), "rly-escape-"));
+		const dir = join(root, "events");
+
+		// Act
+		const written = await appendLine(dir, ["all.jsonl", "../outside.jsonl"], event({}));
+
+		// Assert
+		expect(written).toBe(false);
+		expect(await readdir(root)).toEqual([]);
+	});
+
+	it("should keep every line inside the folder for any branch name", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-branches-"));
+
+		await fc.assert(
+			fc.asyncProperty(fc.string({ minLength: 1 }), async (branch) => {
+				// Act
+				const files = targets(event({ branch })) ?? [];
+				const written = await appendLine(dir, files, event({ branch }));
+
+				// Assert
+				expect(written).toBe(true);
+			}),
 		);
 	});
 });

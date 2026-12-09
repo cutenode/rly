@@ -48,7 +48,7 @@ events/<owner>/<repo>/pr-<n>.jsonl     events for one pull request
 events/<owner>/<repo>/branch-<name>.jsonl
 ```
 
-So `tail -F` on one file works too. Branch names are URI-encoded: `bnb/fix` is `branch-bnb%2Ffix.jsonl`. Workflow jobs and check runs go to PR and branch files only when they fail, so a first failure shows before its run ends without every queued job landing there. Files idle for 7 days are deleted, and an `all.jsonl` over 50 MB moves to `all.jsonl.1`.
+So `tail -F` on one file works too. Branch names are URI-encoded into one file name: `bnb/fix` is `branch-bnb%2Ffix.jsonl`. Names come from the hub, so mirror checks every repo, org and PR number and every final path stays inside the events folder. It drops and logs an event that fails. Workflow jobs and check runs go to PR and branch files only when they fail, so a first failure shows before its run ends without every queued job landing there. Files idle for 7 days are deleted, and an `all.jsonl` over 50 MB moves to `all.jsonl.1`.
 
 After a reconnect or a restart, mirror writes a line rly makes itself:
 

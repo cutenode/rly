@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -123,6 +123,24 @@ describe("rly mirror", () => {
 		expect(seqs(await eventsFile("cutenode/nodevu/all.jsonl"))).toEqual([1, 2, 3, "resumed"]);
 		expect(seqs(await eventsFile("cutenode/nodevu/pr-874.jsonl"))).toEqual([1]);
 		expect(seqs(await eventsFile("cutenode/nodevu/branch-bnb%2Ffix.jsonl"))).toEqual([1, 2]);
+	});
+
+	it("should drop an event whose repo would leave its folder, and keep going", async () => {
+		// Arrange
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		hub.push({ repo: "../../etc", branch: "a/../../b" });
+		hub.push({ prs: [874], branch: "a/../../b" });
+		await until(async () => (await eventsFile("all.jsonl")).length > 0);
+		mirror.stop();
+		await mirror.done;
+
+		// Assert
+		expect(seqs(await eventsFile("all.jsonl"))).toEqual([2]);
+		expect(await readdir(join(home, "state"))).toEqual(["rly"]);
+		expect(seqs(await eventsFile("cutenode/nodevu/branch-a%2F..%2F..%2Fb.jsonl"))).toEqual([2]);
 	});
 
 	it("should resume where the last mirror stopped", async () => {

@@ -54,7 +54,13 @@ export default defineCommand<{ dir?: string; since?: string }>({
 			await tidyNow();
 			for await (const item of subscribe({ ...connection, since: seq, signal: io.signal })) {
 				if (item.type === "event") {
-					await appendLine(dir, targets(item.event), item.event);
+					const files = targets(item.event);
+					if (!files || !(await appendLine(dir, files, item.event))) {
+						// Never write outside the events folder, whatever the hub sends.
+						const log = createLogger({ mirror: { dropped: item.event } });
+						log.warn("dropped an event whose repo, org, PR or branch can't be a safe path");
+						log.emit();
+					}
 					seq = item.event.seq;
 					await save();
 					continue;

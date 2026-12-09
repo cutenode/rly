@@ -1,5 +1,5 @@
 import { appendFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { EventSummary } from "../events/summary.ts";
 import type { Line, Resumed } from "./lines.ts";
 
@@ -13,12 +13,27 @@ export const maxAllBytes = 50 * 1024 * 1024;
 const jobKinds = new Set(["workflow_job", "check_run"]);
 const failed = new Set(["failure", "timed_out", "startup_failure"]);
 
+// Repo and org names and PR numbers come off the wire, so a broken or hostile hub could
+// otherwise name paths outside the events folder. GitHub's own rules are narrower than these.
+const repoPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const orgPattern = /^[A-Za-z0-9-]+$/;
+
+function isSafeRepo(repo: string): boolean {
+	return repoPattern.test(repo) && repo.split("/").every((part) => part !== "." && part !== "..");
+}
+
 /**
  * The files one event goes to, relative to the events folder: `all.jsonl`,
  * `<owner>/<repo>/all.jsonl`, and that repo's `pr-<n>.jsonl` and `branch-<name>.jsonl`.
- * Branch names are URI-encoded, so `bnb/fix` is `branch-bnb%2Ffix.jsonl`.
+ * Branch names are URI-encoded into one file name, so `bnb/fix` is `branch-bnb%2Ffix.jsonl`.
+ * Undefined when the event names a repo, org or PR that can't be a path.
  */
-export function targets(event: EventSummary): string[] {
+export function targets(event: EventSummary): string[] | undefined {
+	if (event.repo !== undefined && !isSafeRepo(event.repo)) return undefined;
+	if (event.repo === undefined && event.org !== undefined && !orgPattern.test(event.org)) {
+		return undefined;
+	}
+	if (!event.prs.every((pr) => Number.isSafeInteger(pr) && pr > 0)) return undefined;
 	const place = event.repo ?? event.org;
 	if (place === undefined) return ["all.jsonl"];
 	const files = ["all.jsonl", join(place, "all.jsonl")];
@@ -32,13 +47,20 @@ export function targets(event: EventSummary): string[] {
 	return files;
 }
 
-export async function appendLine(dir: string, files: string[], line: Line): Promise<void> {
+/**
+ * Appends one line to each file. Writes nothing and returns false when any path would
+ * land outside `dir`, whatever `files` says.
+ */
+export async function appendLine(dir: string, files: string[], line: Line): Promise<boolean> {
+	const root = resolve(dir);
+	const paths = files.map((file) => resolve(root, file));
+	if (!paths.every((path) => path.startsWith(root + sep))) return false;
 	const text = `${JSON.stringify(line)}\n`;
-	for (const file of files) {
-		const path = join(dir, file);
+	for (const path of paths) {
 		await mkdir(dirname(path), { recursive: true });
 		await appendFile(path, text);
 	}
+	return true;
 }
 
 /**
