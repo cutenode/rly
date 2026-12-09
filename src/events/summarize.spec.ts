@@ -200,18 +200,18 @@ describe("summarize", () => {
 		expect(missing).toEqual([]);
 	});
 
-	it("should never emit undefined fields, and always a prs array", async () => {
-		await fc.assert(
-			fc.property(fc.constantFrom(...Object.values(fixtures)), ({ kind, payload }) => {
-				// Act
-				const summary = summarize(kind, payload);
+	// Every fixture, not a random sample, which could skip a kind and leave it untested.
+	it.each(Object.entries(fixtures))(
+		"should never emit undefined fields for %s, and always a prs array",
+		(_name, { kind, payload }) => {
+			// Act
+			const summary = summarize(kind, payload);
 
-				// Assert
-				expect(Object.values(summary)).not.toContain(undefined);
-				expect(Array.isArray(summary.prs)).toBe(true);
-			}),
-		);
-	});
+			// Assert
+			expect(Object.values(summary)).not.toContain(undefined);
+			expect(Array.isArray(summary.prs)).toBe(true);
+		},
+	);
 
 	it("should always keep repo, actor and action for any unknown kind", async () => {
 		await fc.assert(

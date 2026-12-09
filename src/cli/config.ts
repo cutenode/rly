@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as v from "valibot";
@@ -27,24 +27,35 @@ const configSchema = v.object({
 	token: v.optional(v.string()),
 	/**
 	 * Only on the hub owner's machine, written by `rly setup`. The webhook secret and
-	 * admin token never leave this file and the Worker's secrets.
+	 * admin token never leave this file and the Worker's secrets. The top-level hub is the
+	 * one this machine reads, which can be someone else's after `setup --connect`.
 	 */
 	owner: v.optional(
 		v.object({
+			/** The hub setup deployed. The admin token only ever goes here. */
+			hub: v.optional(v.pipe(v.string(), v.url())),
+			/** This machine's token on that hub, which setup uses to watch for pings. */
+			token: v.optional(v.string()),
 			workerName: v.string(),
 			accountId: v.optional(v.string()),
 			webhookSecret: v.string(),
 			adminToken: v.string(),
 			/** Repos and orgs the hub's webhooks are on: `owner/name` or `owner/*`. */
 			repos: v.array(v.string()),
+			/** The name of this machine's client token, so a rerun can keep it. */
+			tokenName: v.optional(v.string()),
 		}),
 	),
 });
 
 export type Config = v.InferOutput<typeof configSchema>;
 
+export function configFile(dirs: Dirs): string {
+	return join(dirs.config, "config.json");
+}
+
 export async function readConfig(dirs: Dirs): Promise<Config> {
-	const file = join(dirs.config, "config.json");
+	const file = configFile(dirs);
 	let text: string;
 	try {
 		text = await readFile(file, "utf8");
@@ -58,6 +69,20 @@ export async function readConfig(dirs: Dirs): Promise<Config> {
 		});
 	}
 	return parsed.output;
+}
+
+/**
+ * Writes config.json readable only by you, since it can hold the hub's secrets. It goes
+ * to a temp file first, so a crash never leaves half a config.
+ */
+export async function writeConfig(dirs: Dirs, config: Config): Promise<string> {
+	const file = configFile(dirs);
+	await mkdir(dirs.config, { recursive: true, mode: 0o700 });
+	await writeFile(`${file}.tmp`, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+	// mode only applies to new files. One left by an earlier crash keeps its own.
+	await chmod(`${file}.tmp`, 0o600);
+	await rename(`${file}.tmp`, file);
+	return file;
 }
 
 export interface Connection {

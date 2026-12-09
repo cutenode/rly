@@ -1,10 +1,20 @@
 import { DurableObject } from "cloudflare:workers";
 import { createLogger } from "evlog";
 import { inScope } from "../events/filter.ts";
-import { closeCodes, ping, pong, type HubFrame } from "../events/protocol.ts";
+import {
+	closeCodes,
+	ping,
+	pong,
+	type HubFrame,
+	type IssuedToken,
+	type TokenInfo,
+	type TokenScope,
+} from "../events/protocol.ts";
 import { summarize } from "../events/summarize.ts";
 import type { EventSummary } from "../events/summary.ts";
 import { linkPullRequests } from "./branches.ts";
+import { migrate } from "./migrate.ts";
+import { migrations } from "./migrations/index.ts";
 import {
 	bounds,
 	hubId,
@@ -12,7 +22,6 @@ import {
 	findDelivery,
 	insertEvent,
 	maxStoredPayloadBytes,
-	migrate,
 	oldestReceivedAt,
 	prune,
 	retention,
@@ -27,8 +36,7 @@ import {
 	newToken,
 	saveToken,
 	touchToken,
-	type TokenInfo,
-	type TokenScope,
+	updateTokenRepos,
 } from "./tokens.ts";
 
 export type IngestResult =
@@ -39,7 +47,10 @@ export type IngestResult =
 export class RlyHub extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
-		void ctx.blockConcurrencyWhile(async () => migrate(ctx.storage.sql));
+		void ctx.blockConcurrencyWhile(async () => {
+			const schema = migrate(ctx.storage, migrations);
+			if (schema.from !== schema.to) log({ schema });
+		});
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(ping, pong));
 	}
 
@@ -141,11 +152,23 @@ export class RlyHub extends DurableObject<Env> {
 	}
 
 	/** Creates a token, or rotates it: the old value stops working and its sockets close. */
-	async putToken(scope: TokenScope): Promise<TokenScope & { token: string }> {
+	async putToken(scope: TokenScope): Promise<IssuedToken> {
 		const token = newToken();
 		saveToken(this.ctx.storage.sql, scope, await hashToken(token), Date.now());
 		this.closeSockets(scope.name);
 		return { ...scope, token };
+	}
+
+	/**
+	 * Gives a token other repos without rotating it, so its open sockets stay connected and
+	 * see the new repos from the next event on.
+	 */
+	setTokenRepos(scope: TokenScope): boolean {
+		if (!updateTokenRepos(this.ctx.storage.sql, scope)) return false;
+		for (const socket of this.ctx.getWebSockets(tokenTag(scope.name))) {
+			socket.serializeAttachment(scope);
+		}
+		return true;
 	}
 
 	removeToken(name: string): boolean {

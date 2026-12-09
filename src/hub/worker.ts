@@ -2,9 +2,17 @@ import { verify } from "@octokit/webhooks-methods";
 import { createError, parseError, type RequestLogger } from "evlog";
 import { initWorkersLogger, withEvlog } from "evlog/workers";
 import * as v from "valibot";
-import { paths } from "../events/protocol.ts";
+import pkg from "../../package.json" with { type: "json" };
+import {
+	paths,
+	repoPatternPattern,
+	secretFingerprint,
+	secretNames,
+	tokenNamePattern,
+	type Health,
+} from "../events/protocol.ts";
 import type { RlyHub } from "./hub.ts";
-import { bearer, repoPatternPattern, sameSecret, tokenNamePattern } from "./tokens.ts";
+import { bearer, sameSecret } from "./tokens.ts";
 
 export { RlyHub } from "./hub.ts";
 
@@ -19,6 +27,7 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 	const url = new URL(request.url);
 	const hub = env.HUB.getByName("hub");
 	try {
+		if (url.pathname === paths.health) return await health(request, env);
 		if (url.pathname === paths.webhook) return await receiveWebhook(request, env, hub, log);
 		if (url.pathname === paths.events) return await hub.fetch(request);
 		const seq = payloadPath.exec(url.pathname)?.[1];
@@ -33,6 +42,19 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 		return errorResponse(error, log);
 	}
 });
+
+async function health(request: Request, env: Env): Promise<Response> {
+	if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
+	const fingerprints = await Promise.all(
+		secretNames.map(async (name) => [name, env[name] ? await secretFingerprint(env[name]) : null]),
+	);
+	const body: Health = {
+		service: "rly",
+		version: pkg.version,
+		secrets: Object.fromEntries(fingerprints) as Health["secrets"],
+	};
+	return Response.json(body, { headers: { "Cache-Control": "no-store" } });
+}
 
 async function receiveWebhook(
 	request: Request,
@@ -127,23 +149,29 @@ async function manageTokens(
 		});
 	}
 	log.set({ admin: { token: name, method: request.method } });
-	if (request.method === "PUT") {
-		const parsed = v.safeParse(tokenBody, await request.json().catch(() => undefined));
-		if (!parsed.success) {
-			throw createError({
-				message: "bad token body",
-				status: 400,
-				fix: 'Send {"repos": ["owner/name", "owner/*" or "*"]}',
-			});
-		}
-		return Response.json(await hub.putToken({ name, repos: parsed.output.repos }));
-	}
 	if (request.method === "DELETE") {
 		if (!(await hub.removeToken(name)))
 			throw createError({ message: `no token "${name}"`, status: 404 });
 		return new Response(null, { status: 204 });
 	}
-	throw createError({ message: "use PUT or DELETE", status: 405 });
+	if (request.method !== "PUT" && request.method !== "PATCH") {
+		throw createError({ message: "use PUT, PATCH or DELETE", status: 405 });
+	}
+	const parsed = v.safeParse(tokenBody, await request.json().catch(() => undefined));
+	if (!parsed.success) {
+		throw createError({
+			message: "bad token body",
+			status: 400,
+			fix: 'Send {"repos": ["owner/name", "owner/*" or "*"]}',
+		});
+	}
+	const scope = { name, repos: parsed.output.repos };
+	// PUT issues a new value. PATCH only changes the repos, so the token's sockets stay open.
+	if (request.method === "PUT") return Response.json(await hub.putToken(scope));
+	if (!(await hub.setTokenRepos(scope))) {
+		throw createError({ message: `no token "${name}"`, status: 404 });
+	}
+	return Response.json(scope);
 }
 
 function errorResponse(error: unknown, log: RequestLogger): Response {

@@ -20,6 +20,7 @@ export default defineConfig({
 					name: "node",
 					include: ["src/cli/**/*.spec.ts", "src/events/**/*.spec.ts"],
 					setupFiles: ["test/setup-node.ts"],
+					globalSetup: ["test/build.ts"],
 				},
 			},
 		],
@@ -29,7 +30,7 @@ export default defineConfig({
 			exclude: ["**/*.spec.ts", "src/**/*.d.ts", "src/**/index.ts", "src/cli/bin.ts"],
 			reporter: ["text-summary", "text", "json-summary"],
 			// Just under the current numbers. Raise them as coverage grows.
-			thresholds: { statements: 98.9, branches: 92, functions: 98, lines: 99.8 },
+			thresholds: { statements: 99.3, branches: 93.3, functions: 98.9, lines: 99.8 },
 		},
 	},
 });

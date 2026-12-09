@@ -9,10 +9,12 @@ import {
 	deliver,
 	hubFetch,
 	issueToken,
+	nextEvent,
 	readBacklog,
 	webhookSecret,
 } from "../../test/hub.ts";
-import { paths } from "../events/protocol.ts";
+import { paths, secretFingerprint } from "../events/protocol.ts";
+import pkg from "../../package.json" with { type: "json" };
 import { hashToken } from "./tokens.ts";
 import worker from "./worker.ts";
 
@@ -230,6 +232,33 @@ describe("/admin/tokens", () => {
 		expect(removedAgain.status).toBe(404);
 	});
 
+	it("should change a token's repos without rotating it or closing its sockets", async () => {
+		// Arrange
+		const admin = { Authorization: `Bearer ${adminToken}` };
+		const token = await issueToken("laptop", ["cutenode/nodevu"]);
+		const stream = await connect(token);
+		await readBacklog(stream);
+
+		// Act
+		const patched = await hubFetch(`${paths.tokens}/laptop`, {
+			method: "PATCH",
+			headers: admin,
+			body: JSON.stringify({ repos: ["cutenode/docov"] }),
+		});
+		await deliver(fixtures["pull_request.opened"], { repo: "cutenode/docov" });
+		const unknown = await hubFetch(`${paths.tokens}/nobody`, {
+			method: "PATCH",
+			headers: admin,
+			body: '{"repos":["*"]}',
+		});
+
+		// Assert
+		expect(await patched.json()).toEqual({ name: "laptop", repos: ["cutenode/docov"] });
+		expect(await nextEvent(stream)).toMatchObject({ repo: "cutenode/docov" });
+		expect(await readBacklog(await connect(token))).toMatchObject({ hello: { type: "hello" } });
+		expect(unknown.status).toBe(404);
+	});
+
 	it("should say how to turn token management on when the Worker has no admin token", async () => {
 		// Arrange
 		const request = new Request(`https://hub.test${paths.tokens}`);
@@ -252,7 +281,7 @@ describe("/admin/tokens", () => {
 
 		// Act
 		const postList = await hubFetch(paths.tokens, { method: "POST", headers: admin });
-		const patch = await hubFetch(`${paths.tokens}/laptop`, { method: "PATCH", headers: admin });
+		const post = await hubFetch(`${paths.tokens}/laptop`, { method: "POST", headers: admin });
 		const notJson = await hubFetch(`${paths.tokens}/laptop`, {
 			method: "PUT",
 			headers: admin,
@@ -260,7 +289,7 @@ describe("/admin/tokens", () => {
 		});
 
 		// Assert
-		expect([postList.status, patch.status, notJson.status]).toEqual([405, 405, 400]);
+		expect([postList.status, post.status, notJson.status]).toEqual([405, 405, 400]);
 	});
 
 	it("should refuse a wrong admin token", async () => {
@@ -304,6 +333,45 @@ describe("/admin/tokens", () => {
 		// Assert
 		expect(stored).toEqual([{ hash: await hashToken(token) }]);
 		expect(stored[0]?.hash).not.toContain(token.slice("rly_".length));
+	});
+});
+
+describe("GET /health", () => {
+	it("should give the version and say both secrets are set, without their values", async () => {
+		// Act
+		const response = await hubFetch(paths.health);
+		const text = await response.text();
+
+		// Assert
+		expect(response.status).toBe(200);
+		expect(JSON.parse(text)).toEqual({
+			service: "rly",
+			version: pkg.version,
+			secrets: {
+				WEBHOOK_SECRET: await secretFingerprint(webhookSecret),
+				ADMIN_TOKEN: await secretFingerprint(adminToken),
+			},
+		});
+		expect(text).not.toContain(webhookSecret);
+		expect(text).not.toContain(adminToken);
+	});
+
+	it("should say which secrets are missing, with no token needed", async () => {
+		// Act
+		const response = await worker.fetch(
+			new Request(`https://hub.test${paths.health}`),
+			{ ...env, ADMIN_TOKEN: "" },
+			createExecutionContext(),
+		);
+
+		// Assert
+		expect(await response.json()).toMatchObject({
+			secrets: { WEBHOOK_SECRET: expect.stringMatching(/^[\da-f]{64}$/), ADMIN_TOKEN: null },
+		});
+	});
+
+	it("should only answer GET", async () => {
+		expect((await hubFetch(paths.health, { method: "POST" })).status).toBe(405);
 	});
 });
 
