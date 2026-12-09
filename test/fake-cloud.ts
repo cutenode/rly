@@ -14,6 +14,7 @@ import { startRealHub, type RealHub } from "./real-hub.ts";
 export interface Call {
 	program: string;
 	args: string[];
+	cwd: string;
 	input?: string;
 	env?: NodeJS.ProcessEnv;
 }
@@ -275,10 +276,11 @@ export function fakeCloud(): FakeCloud {
 		return ghError(404, "Not Found");
 	}
 
-	const exec: Exec = async (program, args, options = {}) => {
+	const exec: Exec = async (program, args, options) => {
 		const call: Call = {
 			program,
 			args: [...args],
+			cwd: options.cwd,
 			...(options.input !== undefined && { input: options.input }),
 			...(options.env && { env: options.env }),
 		};

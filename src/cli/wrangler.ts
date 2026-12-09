@@ -57,7 +57,7 @@ export type Whoami = v.InferOutput<typeof whoamiSchema>;
 
 /** Who wrangler is signed in as, from its login or CLOUDFLARE_API_TOKEN. Undefined when neither works. */
 export async function whoami(io: Io): Promise<Whoami | undefined> {
-	const result = await wrangler(io, ["whoami", "--json"]);
+	const result = await inEmptyDir((cwd) => wrangler(io, ["whoami", "--json"], { cwd }));
 	if (result.code !== 0) return undefined;
 	// Anything wrangler prints around the JSON, like an update notice, is skipped.
 	const json = result.stdout.slice(result.stdout.indexOf("{"), result.stdout.lastIndexOf("}") + 1);
@@ -103,10 +103,7 @@ export interface Deploy {
 /** Where the bundled hub lives: dist/hub, two folders up from both src/cli and dist/cli. */
 const hubBundle = new URL("../../dist/hub/", import.meta.url);
 
-/**
- * Uploads the hub bundled at build time, then sets its secrets on stdin. Returns its URL.
- * wrangler runs from a temp folder, so the package folder can stay read-only.
- */
+/** Uploads the hub bundled at build time, then sets its secrets on stdin. Returns its URL. */
 export async function deployHub(
 	io: Io,
 	target: Deploy,
@@ -124,13 +121,13 @@ export async function deployHub(
 			fix: "Reinstall @cutenode/rly. In a checkout, run `pnpm build` first",
 		});
 	}
-	const dir = await mkdtemp(join(tmpdir(), "rly-deploy-"));
-	try {
+	return inEmptyDir(async (dir) => {
 		const configPath = join(dir, "wrangler.json");
 		const main = fileURLToPath(new URL("worker.js", bundle));
 		await writeFile(configPath, JSON.stringify({ ...config, name: target.name, main }));
 		const outputPath = join(dir, "output.ndjson");
 		const deployed = await wrangler(io, ["deploy", "--no-bundle", "--config", configPath], {
+			cwd: dir,
 			accountId: target.accountId,
 			env: { WRANGLER_OUTPUT_FILE_PATH: outputPath },
 		});
@@ -149,11 +146,25 @@ export async function deployHub(
 			});
 		}
 		const set = await wrangler(io, ["secret", "bulk", "--config", configPath], {
+			cwd: dir,
 			accountId: target.accountId,
 			input: JSON.stringify(secrets),
 		});
 		if (set.code !== 0) throw failed("set the hub's secrets", set);
 		return url;
+	});
+}
+
+/**
+ * Runs `use` in a new empty folder, removed after. wrangler runs there, never in the folder
+ * rly was started from: it reads a wrangler config and .env from where it runs, which could
+ * change the account it signs in as or what it deploys. It also leaves the package folder
+ * read-only.
+ */
+async function inEmptyDir<T>(use: (dir: string) => Promise<T>): Promise<T> {
+	const dir = await mkdtemp(join(tmpdir(), "rly-wrangler-"));
+	try {
+		return await use(dir);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
@@ -181,9 +192,10 @@ function failed(what: string, result: ProcResult): CliError {
 function wrangler(
 	io: Io,
 	args: string[],
-	options: { accountId?: string; input?: string; env?: Record<string, string> } = {},
+	options: { cwd: string; accountId?: string; input?: string; env?: Record<string, string> },
 ): Promise<ProcResult> {
 	return io.exec("npx", ["--yes", `wrangler@${wranglerVersion}`, ...args], {
+		cwd: options.cwd,
 		...(options.input !== undefined && { input: options.input }),
 		env: {
 			...io.env,

@@ -23,7 +23,7 @@ Run it again whenever you like. It reuses the secrets and token (a new token onl
 | `--timeout` | how long to wait for the hub, its secrets and the pings. Default 60s |
 | `--json` | prints the result as one JSON object |
 
-**Cloudflare sign-in:** `npx --yes wrangler@4.171.0 login` once in a browser, or `CLOUDFLARE_API_TOKEN`. A token needs **Account > Workers Scripts > Edit**, plus **Account > Account Settings > Read** so wrangler can find the account when you leave out `--account-id`. Durable Objects and secrets come with Workers Scripts. When neither is set up, setup prints a link to Cloudflare's token form with those filled in.
+**Cloudflare sign-in:** `npx --yes wrangler@4.171.0 login` once in a browser, or `CLOUDFLARE_API_TOKEN` in the environment. setup runs wrangler in an empty temp folder, so a wrangler config or `.env` in the folder you run it from changes nothing. A token needs **Account > Workers Scripts > Edit**, plus **Account > Account Settings > Read** so wrangler can find the account when you leave out `--account-id`. Durable Objects and secrets come with Workers Scripts. When neither is set up, setup prints a link to Cloudflare's token form with those filled in.
 
 **GitHub:** setup runs `gh api`, so `gh` must be signed in as an admin of each repo. Org hooks also need the `admin:org_hook` scope: `gh auth refresh -h github.com -s admin:org_hook`. Hooks get JSON deliveries for every event rly summarizes, plus `workflow_run`.
 

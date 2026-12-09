@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { summarizers } from "../events/kinds/index.ts";
 import type { Io } from "./command.ts";
 import { CliError, exitCodes } from "./errors.ts";
@@ -138,6 +139,8 @@ async function gh(
 ): Promise<unknown> {
 	const args = ["api", "--method", method, path, ...(body === undefined ? [] : ["--input", "-"])];
 	const result = await io.exec("gh", args, {
+		// gh reads the git remote of the folder it runs in. rly names every repo itself.
+		cwd: tmpdir(),
 		env: io.env,
 		...(body !== undefined && { input: JSON.stringify(body) }),
 	});

@@ -1,6 +1,7 @@
 import { readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import { emitterEventNames } from "@octokit/webhooks";
@@ -135,6 +136,20 @@ describe("rly setup", () => {
 				durable_objects: expect.anything(),
 			},
 		});
+	});
+
+	it("should run wrangler in a new empty folder and gh in the temp folder", async () => {
+		// Act
+		await setup(["--repos", "cutenode/nodevu", "--yes"]);
+
+		// Assert
+		// The tests run from this repo, whose wrangler.jsonc wrangler would otherwise read.
+		const wrangler = cloud.calls.filter((call) => call.program === "npx");
+		const gh = cloud.calls.filter((call) => call.program === "gh");
+		expect(wrangler.map((call) => call.args[2])).toEqual(["whoami", "deploy", "secret"]);
+		for (const call of wrangler) expect(call.cwd).toContain(join(tmpdir(), "rly-wrangler-"));
+		expect(gh.length).toBeGreaterThan(0);
+		for (const call of gh) expect(call.cwd).toBe(tmpdir());
 	});
 
 	it("should change nothing but the deploy when run again", async () => {
