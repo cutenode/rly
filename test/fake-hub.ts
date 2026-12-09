@@ -24,6 +24,8 @@ export interface FakeHub {
 	/** Forget everything and start seqs over, as a new hub would. */
 	reset(): void;
 	answerPings: boolean;
+	/** Pongs the client has read, counted when it answers the control ping sent after each one. */
+	pongsRead: number;
 	/** Every request it got, sockets included: method, path and Authorization header. */
 	requests: { method: string; path: string; authorization?: string }[];
 	close(): Promise<void>;
@@ -63,8 +65,12 @@ export async function startFakeHub(): Promise<FakeHub> {
 			sockets.add(ws);
 			ws.on("close", () => sockets.delete(ws));
 			ws.on("message", (data) => {
-				if (data.toString() === ping && hub.answerPings) ws.send(pong);
+				if (data.toString() !== ping || !hub.answerPings) return;
+				ws.send(pong);
+				// ws reads frames in order, so the client answers this only after handling the pong.
+				ws.ping();
 			});
+			ws.on("pong", () => (hub.pongsRead += 1));
 			const theirHub = url.searchParams.get("hub");
 			const reset =
 				since !== null && ((theirHub !== null && theirHub !== `hub-${instance}`) || since > latest);
@@ -88,6 +94,7 @@ export async function startFakeHub(): Promise<FakeHub> {
 		connections: [],
 		requests: [],
 		answerPings: true,
+		pongsRead: 0,
 		push(fields = {}) {
 			latest += 1;
 			const event: EventSummary = {
