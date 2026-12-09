@@ -148,23 +148,29 @@ async function manageTokens(
 		});
 	}
 	log.set({ admin: { token: name, method: request.method } });
-	if (request.method === "PUT") {
-		const parsed = v.safeParse(tokenBody, await request.json().catch(() => undefined));
-		if (!parsed.success) {
-			throw createError({
-				message: "bad token body",
-				status: 400,
-				fix: 'Send {"repos": ["owner/name", "owner/*" or "*"]}',
-			});
-		}
-		return Response.json(await hub.putToken({ name, repos: parsed.output.repos }));
-	}
 	if (request.method === "DELETE") {
 		if (!(await hub.removeToken(name)))
 			throw createError({ message: `no token "${name}"`, status: 404 });
 		return new Response(null, { status: 204 });
 	}
-	throw createError({ message: "use PUT or DELETE", status: 405 });
+	if (request.method !== "PUT" && request.method !== "PATCH") {
+		throw createError({ message: "use PUT, PATCH or DELETE", status: 405 });
+	}
+	const parsed = v.safeParse(tokenBody, await request.json().catch(() => undefined));
+	if (!parsed.success) {
+		throw createError({
+			message: "bad token body",
+			status: 400,
+			fix: 'Send {"repos": ["owner/name", "owner/*" or "*"]}',
+		});
+	}
+	const scope = { name, repos: parsed.output.repos };
+	// PUT issues a new value. PATCH only changes the repos, so the token's sockets stay open.
+	if (request.method === "PUT") return Response.json(await hub.putToken(scope));
+	if (!(await hub.setTokenRepos(scope))) {
+		throw createError({ message: `no token "${name}"`, status: 404 });
+	}
+	return Response.json(scope);
 }
 
 function errorResponse(error: unknown, log: RequestLogger): Response {

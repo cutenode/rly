@@ -36,6 +36,7 @@ import {
 	newToken,
 	saveToken,
 	touchToken,
+	updateTokenRepos,
 } from "./tokens.ts";
 
 export type IngestResult =
@@ -156,6 +157,18 @@ export class RlyHub extends DurableObject<Env> {
 		saveToken(this.ctx.storage.sql, scope, await hashToken(token), Date.now());
 		this.closeSockets(scope.name);
 		return { ...scope, token };
+	}
+
+	/**
+	 * Gives a token other repos without rotating it, so its open sockets stay connected and
+	 * see the new repos from the next event on.
+	 */
+	setTokenRepos(scope: TokenScope): boolean {
+		if (!updateTokenRepos(this.ctx.storage.sql, scope)) return false;
+		for (const socket of this.ctx.getWebSockets(tokenTag(scope.name))) {
+			socket.serializeAttachment(scope);
+		}
+		return true;
 	}
 
 	removeToken(name: string): boolean {

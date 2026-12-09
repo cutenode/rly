@@ -66,6 +66,14 @@ export async function putToken(admin: Admin, name: string, repos: string[]): Pro
 	return (await response.json()) as IssuedToken;
 }
 
+/** Gives a token other repos and keeps its value, so its running mirror stays connected. */
+export async function setTokenRepos(admin: Admin, name: string, repos: string[]): Promise<void> {
+	await adminFetch(admin, `/${encodeURIComponent(name)}`, {
+		method: "PATCH",
+		body: JSON.stringify({ repos }),
+	});
+}
+
 export async function listTokens(admin: Admin): Promise<TokenInfo[]> {
 	return (await (await adminFetch(admin, "")).json()) as TokenInfo[];
 }

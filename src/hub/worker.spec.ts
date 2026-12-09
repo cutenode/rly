@@ -9,6 +9,7 @@ import {
 	deliver,
 	hubFetch,
 	issueToken,
+	nextEvent,
 	readBacklog,
 	webhookSecret,
 } from "../../test/hub.ts";
@@ -231,6 +232,33 @@ describe("/admin/tokens", () => {
 		expect(removedAgain.status).toBe(404);
 	});
 
+	it("should change a token's repos without rotating it or closing its sockets", async () => {
+		// Arrange
+		const admin = { Authorization: `Bearer ${adminToken}` };
+		const token = await issueToken("laptop", ["cutenode/nodevu"]);
+		const stream = await connect(token);
+		await readBacklog(stream);
+
+		// Act
+		const patched = await hubFetch(`${paths.tokens}/laptop`, {
+			method: "PATCH",
+			headers: admin,
+			body: JSON.stringify({ repos: ["cutenode/docov"] }),
+		});
+		await deliver(fixtures["pull_request.opened"], { repo: "cutenode/docov" });
+		const unknown = await hubFetch(`${paths.tokens}/nobody`, {
+			method: "PATCH",
+			headers: admin,
+			body: '{"repos":["*"]}',
+		});
+
+		// Assert
+		expect(await patched.json()).toEqual({ name: "laptop", repos: ["cutenode/docov"] });
+		expect(await nextEvent(stream)).toMatchObject({ repo: "cutenode/docov" });
+		expect(await readBacklog(await connect(token))).toMatchObject({ hello: { type: "hello" } });
+		expect(unknown.status).toBe(404);
+	});
+
 	it("should say how to turn token management on when the Worker has no admin token", async () => {
 		// Arrange
 		const request = new Request(`https://hub.test${paths.tokens}`);
@@ -253,7 +281,7 @@ describe("/admin/tokens", () => {
 
 		// Act
 		const postList = await hubFetch(paths.tokens, { method: "POST", headers: admin });
-		const patch = await hubFetch(`${paths.tokens}/laptop`, { method: "PATCH", headers: admin });
+		const post = await hubFetch(`${paths.tokens}/laptop`, { method: "POST", headers: admin });
 		const notJson = await hubFetch(`${paths.tokens}/laptop`, {
 			method: "PUT",
 			headers: admin,
@@ -261,7 +289,7 @@ describe("/admin/tokens", () => {
 		});
 
 		// Assert
-		expect([postList.status, patch.status, notJson.status]).toEqual([405, 405, 400]);
+		expect([postList.status, post.status, notJson.status]).toEqual([405, 405, 400]);
 	});
 
 	it("should refuse a wrong admin token", async () => {

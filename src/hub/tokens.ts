@@ -60,6 +60,14 @@ export function saveToken(sql: SqlStorage, scope: TokenScope, hash: string, now:
 	);
 }
 
+/** Gives a token other repos and keeps its value. False when there's no such token. */
+export function updateTokenRepos(sql: SqlStorage, scope: TokenScope): boolean {
+	return (
+		sql.exec("UPDATE tokens SET repos = ? WHERE name = ?", JSON.stringify(scope.repos), scope.name)
+			.rowsWritten > 0
+	);
+}
+
 export function deleteToken(sql: SqlStorage, name: string): boolean {
 	return sql.exec("DELETE FROM tokens WHERE name = ?", name).rowsWritten > 0;
 }

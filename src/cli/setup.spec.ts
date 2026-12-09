@@ -1,12 +1,15 @@
 import { readFile, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import { emitterEventNames } from "@octokit/webhooks";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeHome, runCli, type CliHome } from "../../test/cli.ts";
 import { fakeCloud, type FakeCloud } from "../../test/fake-cloud.ts";
 import { goodToken, startFakeHub } from "../../test/fake-hub.ts";
 import { secretFingerprint, type TokenInfo } from "../events/protocol.ts";
-import { checkConnection } from "./client.ts";
+import { checkConnection, subscribe } from "./client.ts";
 import { writeConfig, type Config } from "./config.ts";
 import { hookEvents } from "./github.ts";
 import { fetchHealth } from "./hub-api.ts";
@@ -615,6 +618,63 @@ describe("rly setup when things are slow or broken", () => {
 	});
 });
 
+describe("rly setup and this machine's token", () => {
+	it("should keep the saved token when only the socket to check it fails", async () => {
+		// Arrange
+		const dropper = await startSocketDropper(() => cloud.cloudflare.hub?.url ?? "");
+		cloud.cloudflare.targets = [dropper.url];
+		await setup(["--repos", "cutenode/nodevu", "--yes", "--timeout", "500ms"]);
+		const saved = (await savedConfig()).owner?.token ?? "";
+
+		// Act
+		const again = await setup(["--yes", "--json", "--timeout", "500ms"]);
+		await dropper.close();
+
+		// Assert
+		expect(again.json<SetupResult>().token.issued).toBe(false);
+		expect(again.stderr).toContain("couldn't check this machine's token, so it's kept");
+		expect((await savedConfig()).owner?.token).toBe(saved);
+		await expect(
+			checkConnection(
+				{ hub: cloud.cloudflare.hub?.url ?? "", token: saved },
+				new AbortController().signal,
+				5000,
+			),
+		).resolves.toMatchObject({ type: "ready" });
+	});
+
+	it("should give the token new repos in place, so a running mirror can carry on", async () => {
+		// Arrange
+		cloud.github.addOwner("repos/cutenode/docov");
+		const first = (
+			await setup(["--repos", "cutenode/nodevu", "--yes", "--json"])
+		).json<SetupResult>();
+		const token = (await savedConfig()).owner?.token ?? "";
+		const stop = new AbortController();
+		const seen: string[] = [];
+		const mirror = (async () => {
+			for await (const item of subscribe({ hub: first.hub, token, signal: stop.signal })) {
+				seen.push(item.type === "event" ? `${item.event.kind} ${item.event.repo}` : item.type);
+			}
+		})();
+		await vi.waitFor(() => expect(seen).toContain("ready"));
+
+		// Act
+		const again = await setup(["--repos", "cutenode/docov", "--yes", "--json"]);
+		await vi.waitFor(() => expect(seen).toContain("ping cutenode/docov"));
+		stop.abort();
+
+		// Assert
+		// The redeploy drops the socket, as on Cloudflare. A rotated token would end it with 4001.
+		await expect(mirror).resolves.toBeUndefined();
+		expect(again.json<SetupResult>().token).toEqual({ name: first.token.name, issued: false });
+		const listed = await runCli(["tokens", "ls", "--json"], { home, exec: cloud.exec });
+		expect(listed.json<TokenInfo[]>()).toEqual([
+			expect.objectContaining({ repos: ["cutenode/nodevu", "cutenode/docov"] }),
+		]);
+	});
+});
+
 describe("an owner who joins someone else's hub", () => {
 	it("should send the admin token only to the hub it deployed", async () => {
 		// Arrange
@@ -752,3 +812,38 @@ describe("machineTokenName", () => {
 		expect(machineTokenName("___")).toBe("machine");
 	});
 });
+
+/** Passes plain requests on to the hub and drops every WebSocket, like a network that cuts sockets. */
+async function startSocketDropper(
+	target: () => string,
+): Promise<{ url: string; close(): Promise<void> }> {
+	const server = createServer((request, response) => {
+		void (async () => {
+			const chunks: Buffer[] = [];
+			for await (const chunk of request) chunks.push(chunk as Buffer);
+			const body = Buffer.concat(chunks);
+			const headers = new Headers();
+			const names = ["authorization", "content-type", "x-github-event", "x-github-delivery"];
+			for (const name of [...names, "x-hub-signature-256"]) {
+				const value = request.headers[name];
+				if (typeof value === "string") headers.set(name, value);
+			}
+			const forwarded = await fetch(target() + (request.url ?? "/"), {
+				method: request.method ?? "GET",
+				headers,
+				...(body.length > 0 && { body }),
+			});
+			response.writeHead(forwarded.status, {
+				"content-type": forwarded.headers.get("content-type") ?? "text/plain",
+			});
+			response.end(Buffer.from(await forwarded.arrayBuffer()));
+		})();
+	});
+	server.on("upgrade", (_request, socket: Duplex) => socket.destroy());
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address() as AddressInfo;
+	return {
+		url: `http://127.0.0.1:${port}`,
+		close: () => new Promise((resolve) => server.close(() => resolve())),
+	};
+}

@@ -3,12 +3,19 @@ import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLogger } from "evlog";
 import { paths, type Health, type SecretName } from "../events/protocol.ts";
-import { checkConnection, subscribe } from "./client.ts";
+import { checkConnection, subscribe, TokenRefused } from "./client.ts";
 import type { Context } from "./command.ts";
 import { readConfig, writeConfig, type Config, type Connection } from "./config.ts";
 import { CliError, exitCodes } from "./errors.ts";
 import { ensureHook, hookTarget, pingHook, type HookResult, type HookTarget } from "./github.ts";
-import { fetchHealth, listTokens, putToken, secretProblems, type Admin } from "./hub-api.ts";
+import {
+	fetchHealth,
+	listTokens,
+	putToken,
+	secretProblems,
+	setTokenRepos,
+	type Admin,
+} from "./hub-api.ts";
 import { chooseAccount, deployHub, notSignedIn, whoami, wranglerVersion } from "./wrangler.ts";
 
 export interface SetupOptions {
@@ -249,8 +256,8 @@ async function waitForSecrets(
 }
 
 /**
- * Keeps the token in config.json when it still works and covers the same repos. Issuing
- * a new one would close this machine's running mirror.
+ * Keeps the token in config.json unless the hub refuses it, and gives it new repos in
+ * place. Issuing a new one would close this machine's running mirror.
  */
 async function machineToken(
 	context: Context,
@@ -261,25 +268,45 @@ async function machineToken(
 	timeoutMs: number,
 ): Promise<{ value: string; issued: boolean }> {
 	const current = (await listTokens(admin)).find((token) => token.name === name);
-	const sameRepos =
-		current !== undefined &&
-		current.repos.length === repos.length &&
-		repos.every((repo) => current.repos.includes(repo));
 	const known = config.owner?.hub === admin.hub ? config.owner.token : undefined;
-	if (sameRepos && known) {
-		const works = await checkConnection(
-			{ hub: admin.hub, token: known },
-			context.io.signal,
-			timeoutMs,
-		).then(
-			() => true,
-			() => false,
-		);
-		if (works) return { value: known, issued: false };
+	if (current && known && !(await refused(context, { hub: admin.hub, token: known }, timeoutMs))) {
+		const sameRepos =
+			current.repos.length === repos.length && repos.every((repo) => current.repos.includes(repo));
+		if (!sameRepos) {
+			await setTokenRepos(admin, name, repos);
+			context.status({
+				message: `token ${name} now reads ${repos.join(", ")}`,
+				step: "token",
+				name,
+			});
+		}
+		return { value: known, issued: false };
 	}
 	const issued = await putToken(admin, name, repos);
 	context.status({ message: `issued token ${name} for this machine`, step: "token", name });
 	return { value: issued.token, issued: true };
+}
+
+/**
+ * Whether the hub turned the token away. A dropped socket or a slow hub isn't a refusal,
+ * and rotating the token then would only close the mirror for nothing.
+ */
+async function refused(
+	context: Context,
+	connection: Connection,
+	timeoutMs: number,
+): Promise<boolean> {
+	try {
+		await checkConnection(connection, context.io.signal, timeoutMs);
+		return false;
+	} catch (error) {
+		if (error instanceof TokenRefused) return true;
+		context.status({
+			message: `couldn't check this machine's token, so it's kept: ${(error as Error).message}`,
+			step: "token",
+		});
+		return false;
+	}
 }
 
 /** Pings every hook once the stream is open, then waits for each ping to come through the hub. */

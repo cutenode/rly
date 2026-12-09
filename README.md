@@ -12,7 +12,7 @@ npx @cutenode/rly setup --repos cutenode/nodevu,cutenode/* --yes
 
 That deploys the hub to your account as a Worker named `rly` (`--name` to change it), sets its `WEBHOOK_SECRET` and `ADMIN_TOKEN`, adds a webhook to each repo (`owner/name`) or org (`owner/*`), pings each one and waits for the ping to come back through the hub. Then it gives this machine a token and saves everything to `~/.config/rly/config.json`, readable only by you. The secrets never leave that file and the Worker.
 
-Run it again whenever you like. It reuses the secrets and token, adds new repos to the ones it already has, and puts back any hook setting that drifted, the secret included. `--repos` is only needed the first time. A repo whose hook can't be made isn't kept, and setup refuses a new `--name` or `--account-id`, which would leave the old hub running.
+Run it again whenever you like. It reuses the secrets and token (a new token only when the hub refuses the saved one), adds new repos to the ones it already has, and puts back any hook setting that drifted, the secret included. `--repos` is only needed the first time. A repo whose hook can't be made isn't kept, and setup refuses a new `--name` or `--account-id`, which would leave the old hub running.
 
 | Flag | What it does |
 | --- | --- |
@@ -117,6 +117,7 @@ One Cloudflare Worker with one Durable Object, on your account. It checks each d
 | `GET /events/<seq>` | a token | the full payload |
 | `GET /admin/tokens` | `ADMIN_TOKEN` | list tokens (names, repos, last seen) |
 | `PUT /admin/tokens/<name>` | `ADMIN_TOKEN` | create or rotate a token: `{"repos": ["cutenode/*"]}`. The token is shown once |
+| `PATCH /admin/tokens/<name>` | `ADMIN_TOKEN` | change a token's repos and keep its value, so its open sockets stay: `{"repos": ["cutenode/*"]}` |
 | `DELETE /admin/tokens/<name>` | `ADMIN_TOKEN` | revoke a token and close its sockets |
 
 Tokens go in `Authorization: Bearer <token>`. The hub stores only their SHA-256. A token sees repos matching its patterns (`owner/name`, `owner/*` or `*`). Org-level events go to `owner/*` tokens, and events with no repo or org only to `*`.

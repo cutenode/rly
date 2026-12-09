@@ -178,9 +178,15 @@ function connectOnce(
 	return items;
 }
 
+/**
+ * The hub turned the token away: it's unknown, revoked or was rotated. Unlike a dropped
+ * socket or a hub that's slow to answer, another try won't help.
+ */
+export class TokenRefused extends CliError {}
+
 function fatalError(closed: Raw & { type: "closed" }, hub: string): CliError | undefined {
 	if (closed.status === 401) {
-		return new CliError("the hub refused this token", {
+		return new TokenRefused("the hub refused this token", {
 			fix: "Ask the hub's owner for a new token, then pass it with --token or RLY_TOKEN",
 		});
 	}
@@ -190,7 +196,7 @@ function fatalError(closed: Raw & { type: "closed" }, hub: string): CliError | u
 		});
 	}
 	if (closed.code === closeCodes.tokenRevoked) {
-		return new CliError("this token was revoked", { fix: "Ask the hub's owner for a new one" });
+		return new TokenRefused("this token was revoked", { fix: "Ask the hub's owner for a new one" });
 	}
 	return undefined;
 }
