@@ -7,6 +7,8 @@ import { connect, nextEvent, readBacklog } from "../../test/hub.ts";
 import { inScope } from "../events/filter.ts";
 import { bounds, eventsAfter, insertEvent, prune, retention, type Retention } from "./store.ts";
 
+// Each run reuses its test's hub and sets up in one commit. A new hub is a new SQLite file on
+// disk and every commit syncs, so a hub per run and a commit per write timed out on a busy disk.
 const runs = { numRuns: 40 };
 let hubs = 0;
 
@@ -29,6 +31,9 @@ describe("retention", () => {
 	});
 
 	it("should always keep exactly the events inside both limits and never reuse a seq", async () => {
+		// Arrange
+		const stub = freshHub();
+
 		await fc.assert(
 			fc.asyncProperty(
 				fc.record({
@@ -38,12 +43,10 @@ describe("retention", () => {
 				fc.array(fc.record({ gapMs: fc.nat(500), pruneAfter: fc.boolean() })),
 				fc.nat(2000),
 				async (limits: Retention, steps, finalGapMs) => {
-					// Arrange
-					const stub = freshHub();
-
 					// Act
 					const result = await runInDurableObject(stub, (_hub, state) => {
 						const sql = state.storage.sql;
+						const base = clearEvents(sql);
 						const inserted: { seq: number; at: number }[] = [];
 						let now = 0;
 						for (const [i, step] of steps.entries()) {
@@ -56,24 +59,24 @@ describe("retention", () => {
 						const kept = eventsAfter(sql, 0).map((event) => event.seq);
 						const before = bounds(sql);
 						const next = insert(sql, steps.length, now);
-						return { inserted, kept, before, next, now };
+						return { base, inserted, kept, before, next, now };
 					});
 
 					// Assert
-					const { inserted, kept, before, next, now } = result;
+					const { base, inserted, kept, before, next, now } = result;
 					const expected = inserted
 						.filter(
 							(event, index) =>
 								index >= inserted.length - limits.maxEvents && event.at >= now - limits.maxAgeMs,
 						)
 						.map((event) => event.seq);
-					expect(inserted.map((event) => event.seq)).toEqual(inserted.map((_, index) => index + 1));
+					const last = base + inserted.length;
+					expect(inserted.map((event) => event.seq)).toEqual(
+						inserted.map((_, index) => base + index + 1),
+					);
 					expect(kept).toEqual(expected);
-					expect(before).toEqual({
-						seq: inserted.length,
-						oldest: expected[0] ?? inserted.length + 1,
-					});
-					expect(next).toBe(inserted.length + 1);
+					expect(before).toEqual({ seq: last, oldest: expected[0] ?? last + 1 });
+					expect(next).toBe(last + 1);
 				},
 			),
 			runs,
@@ -83,24 +86,35 @@ describe("retention", () => {
 
 describe("seq", () => {
 	it("should give each new delivery the next seq and a redelivery its first one", async () => {
+		// Arrange
+		const stub = freshHub();
+		const body = JSON.stringify(fixtures.ping.payload);
+
 		await fc.assert(
 			fc.asyncProperty(
 				fc.array(fc.constantFrom("a", "b", "c", "d", "e", "f"), { minLength: 1 }),
 				async (deliveries) => {
-					// Arrange
-					const stub = freshHub();
-					const firstSeq = new Map<string, number>();
-					const body = JSON.stringify(fixtures.ping.payload);
+					// Act
+					const { base, results } = await runInDurableObject(stub, (hub, state) =>
+						// One transaction, so the run syncs to disk once instead of once per ingest.
+						state.storage.transaction(async () => {
+							const newest = clearEvents(state.storage.sql);
+							const ingested = [];
+							for (const delivery of deliveries) {
+								ingested.push(await hub.ingest("ping", delivery, body));
+							}
+							return { base: newest, results: ingested };
+						}),
+					);
 
-					for (const delivery of deliveries) {
-						// Act
-						const result = await stub.ingest("ping", delivery, body);
-
-						// Assert
-						const expected = firstSeq.get(delivery) ?? firstSeq.size + 1;
-						firstSeq.set(delivery, expected);
-						expect(result).toMatchObject({ ok: true, seq: expected });
-					}
+					// Assert
+					const firstSeen = [...new Set(deliveries)];
+					expect(results).toMatchObject(
+						deliveries.map((delivery) => ({
+							ok: true,
+							seq: base + firstSeen.indexOf(delivery) + 1,
+						})),
+					);
 				},
 			),
 			runs,
@@ -113,19 +127,26 @@ describe("resume", () => {
 	const patterns = ["*", "cutenode/*", "cutenode/nodevu", "bnb/*", "bnb/swipe"];
 
 	it("should always replay exactly the in-scope events after since, in order, then the next live one", async () => {
+		// Arrange
+		const stub = freshHub();
+		const { token } = await stub.putToken({ name: "laptop", repos: [] });
+
 		await fc.assert(
 			fc.asyncProperty(
 				fc.array(fc.constantFrom(...repos), { maxLength: 15 }),
 				fc.subarray(patterns, { minLength: 1 }),
 				fc.nat(20),
 				fc.constantFrom(...repos),
-				async (eventRepos, scope, since, liveRepo) => {
+				async (eventRepos, scope, sinceOffset, liveRepo) => {
 					// Arrange
-					const stub = freshHub();
-					for (const [index, repo] of eventRepos.entries()) {
-						await stub.ingest("pull_request", `d${index}`, withRepo(repo));
-					}
-					const { token } = await stub.putToken({ name: "laptop", repos: scope });
+					const base = await runInDurableObject(stub, (hub, state) => {
+						const sql = state.storage.sql;
+						const newest = clearEvents(sql);
+						for (const [index, repo] of eventRepos.entries()) insert(sql, index, Date.now(), repo);
+						hub.setTokenRepos({ name: "laptop", repos: scope });
+						return newest;
+					});
+					const since = base + sinceOffset;
 
 					// Act
 					const stream = await connect(token, since, (path, init) =>
@@ -137,14 +158,15 @@ describe("resume", () => {
 					const live = liveVisible ? await nextEvent(stream) : undefined;
 
 					// Assert
-					const from = since > eventRepos.length ? 0 : since;
+					const last = base + eventRepos.length;
+					const from = since > last ? 0 : since;
 					const expected = eventRepos
-						.map((repo, index) => ({ repo, seq: index + 1 }))
+						.map((repo, index) => ({ repo, seq: base + index + 1 }))
 						.filter((event) => event.seq > from && inScope(scope, event))
 						.map((event) => event.seq);
-					expect(hello).toMatchObject({ seq: eventRepos.length, replay: expected.length });
+					expect(hello).toMatchObject({ seq: last, replay: expected.length });
 					expect(seqs).toEqual(expected);
-					expect(live?.seq).toBe(liveVisible ? eventRepos.length + 1 : undefined);
+					expect(live?.seq).toBe(liveVisible ? last + 1 : undefined);
 					stream.socket.close();
 				},
 			),
@@ -160,11 +182,17 @@ function freshHub() {
 	return env.HUB.getByName(`store-spec-${hubs}`);
 }
 
-function insert(sql: SqlStorage, index: number, at: number): number {
+/** Drops every event, so a run starts empty. Returns the newest seq, which the next event follows. */
+function clearEvents(sql: SqlStorage): number {
+	sql.exec("DELETE FROM events");
+	return bounds(sql).seq;
+}
+
+function insert(sql: SqlStorage, index: number, at: number, repo?: string): number {
 	return insertEvent(sql, {
 		delivery: `delivery-${index}`,
 		receivedAt: at,
-		fields: { kind: "ping", prs: [] },
+		fields: { kind: "ping", prs: [], ...(repo !== undefined && { repo }) },
 		payload: null,
 	}).seq;
 }
