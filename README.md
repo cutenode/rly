@@ -66,6 +66,7 @@ Run one `rly mirror` per machine. It holds the only connection to the hub and wr
 | `rly mirror` | keeps the connection and writes the files below. `--since 0` backfills what the hub has |
 | `rly tail` | prints matching events until stopped. Built for Claude Code's Monitor: `rly tail --json --pr 874` |
 | `rly wait` | prints the first matching event and exits. `--timeout` defaults to 30m, up to 24d |
+| `rly guide` | prints the guide for agents that ships in the package: setup, joining, reading events, tokens and fixes |
 | `rly doctor` | checks Cloudflare sign-in, the deploy, its secrets, your token, each hook and its last delivery, and the mirror. Each problem comes with the command that fixes it. `--json` gives `{ok, hubs: {own, reads}, checks: [{name, status, detail, fix, hub, repo}]}` |
 
 `tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind` and `--action`, each repeatable or comma-separated. `--since` takes a seq or a duration (`10m`), so an agent that just pushed can catch an event that beat it to the wait:

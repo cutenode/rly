@@ -17,6 +17,7 @@ Exit codes:
   124  wait timed out
 
 Config: ~/.config/rly/config.json ({"hub": "...", "token": "..."}), or RLY_HUB and RLY_TOKEN.
+New here, or setting this up for someone? Run: rly guide
 `;
 
 /** Runs rly with `argv` (no node or script path) and returns the exit code. */

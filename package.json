@@ -11,7 +11,8 @@
 		"dist",
 		"src/hub",
 		"src/events",
-		"wrangler.jsonc"
+		"wrangler.jsonc",
+		"guide.md"
 	],
 	"type": "module",
 	"scripts": {
