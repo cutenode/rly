@@ -13,6 +13,7 @@ import {
 	webhookSecret,
 } from "../../test/hub.ts";
 import { paths } from "../events/protocol.ts";
+import pkg from "../../package.json" with { type: "json" };
 import { hashToken } from "./tokens.ts";
 import worker from "./worker.ts";
 
@@ -304,6 +305,42 @@ describe("/admin/tokens", () => {
 		// Assert
 		expect(stored).toEqual([{ hash: await hashToken(token) }]);
 		expect(stored[0]?.hash).not.toContain(token.slice("rly_".length));
+	});
+});
+
+describe("GET /health", () => {
+	it("should give the version and say both secrets are set, without their values", async () => {
+		// Act
+		const response = await hubFetch(paths.health);
+		const text = await response.text();
+
+		// Assert
+		expect(response.status).toBe(200);
+		expect(JSON.parse(text)).toEqual({
+			service: "rly",
+			version: pkg.version,
+			secrets: { WEBHOOK_SECRET: true, ADMIN_TOKEN: true },
+		});
+		expect(text).not.toContain(webhookSecret);
+		expect(text).not.toContain(adminToken);
+	});
+
+	it("should say which secrets are missing, with no token needed", async () => {
+		// Act
+		const response = await worker.fetch(
+			new Request(`https://hub.test${paths.health}`),
+			{ ...env, ADMIN_TOKEN: "" },
+			createExecutionContext(),
+		);
+
+		// Assert
+		expect(await response.json()).toMatchObject({
+			secrets: { WEBHOOK_SECRET: true, ADMIN_TOKEN: false },
+		});
+	});
+
+	it("should only answer GET", async () => {
+		expect((await hubFetch(paths.health, { method: "POST" })).status).toBe(405);
 	});
 });
 

@@ -3,6 +3,8 @@ import type { EventSummary } from "./summary.ts";
 
 /** Routes the hub serves. Clients and the hub both build URLs from these. */
 export const paths = {
+	/** Unauthenticated: the hub's version and which secrets are set, never their values. */
+	health: "/health",
 	/** GitHub posts deliveries here. */
 	webhook: "/webhook",
 	/** WebSocket stream of summaries; `GET /events/<seq>` returns one full payload. */
@@ -10,6 +12,15 @@ export const paths = {
 	/** Owner-only token management, authorized by ADMIN_TOKEN. */
 	tokens: "/admin/tokens",
 } as const;
+
+/** What `GET /health` returns. */
+export const healthSchema = v.object({
+	service: v.literal("rly"),
+	version: v.string(),
+	secrets: v.object({ WEBHOOK_SECRET: v.boolean(), ADMIN_TOKEN: v.boolean() }),
+});
+
+export type Health = v.InferOutput<typeof healthSchema>;
 
 /** Clients send this text frame to check the socket; the hub answers `pong` without waking up. */
 export const ping = "ping";

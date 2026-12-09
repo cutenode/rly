@@ -66,6 +66,7 @@ One Cloudflare Worker with one Durable Object, on your account. It checks each d
 
 | Route | Who | What |
 | --- | --- | --- |
+| `GET /health` | anyone | `{"service":"rly","version","secrets":{"WEBHOOK_SECRET":true,"ADMIN_TOKEN":true}}`: whether each secret is set, never its value |
 | `POST /webhook` | GitHub | a delivery, signed with `WEBHOOK_SECRET` |
 | `GET /events?since=<seq>` | a token | WebSocket of summaries: the backlog after `since`, then live ones. Leave out `since` for live only |
 | `GET /events/<seq>` | a token | the full payload |

@@ -2,7 +2,8 @@ import { verify } from "@octokit/webhooks-methods";
 import { createError, parseError, type RequestLogger } from "evlog";
 import { initWorkersLogger, withEvlog } from "evlog/workers";
 import * as v from "valibot";
-import { paths } from "../events/protocol.ts";
+import pkg from "../../package.json" with { type: "json" };
+import { paths, type Health } from "../events/protocol.ts";
 import type { RlyHub } from "./hub.ts";
 import { bearer, repoPatternPattern, sameSecret, tokenNamePattern } from "./tokens.ts";
 
@@ -19,6 +20,7 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 	const url = new URL(request.url);
 	const hub = env.HUB.getByName("hub");
 	try {
+		if (url.pathname === paths.health) return health(request, env);
 		if (url.pathname === paths.webhook) return await receiveWebhook(request, env, hub, log);
 		if (url.pathname === paths.events) return await hub.fetch(request);
 		const seq = payloadPath.exec(url.pathname)?.[1];
@@ -33,6 +35,16 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 		return errorResponse(error, log);
 	}
 });
+
+function health(request: Request, env: Env): Response {
+	if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
+	const body: Health = {
+		service: "rly",
+		version: pkg.version,
+		secrets: { WEBHOOK_SECRET: Boolean(env.WEBHOOK_SECRET), ADMIN_TOKEN: Boolean(env.ADMIN_TOKEN) },
+	};
+	return Response.json(body, { headers: { "Cache-Control": "no-store" } });
+}
 
 async function receiveWebhook(
 	request: Request,
