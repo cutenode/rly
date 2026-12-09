@@ -1,5 +1,5 @@
-// Writes an index.ts for each folder below from the files in it, so adding an event kind
-// or a command is adding a file. `--check` exits 1 when an index is stale instead of writing it.
+// Writes an index.ts for each folder below from the files in it, so adding an event kind,
+// a schema migration or a command is adding a file. `--check` exits 1 when an index is stale instead of writing it.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const folders = [
@@ -11,6 +11,12 @@ const folders = [
 		) => `export const summarizers: ReadonlyMap<string, KindSummarizer> = new Map(
 	[${names.join(", ")}].map((summarizer) => [summarizer.kind, summarizer]),
 );`,
+	},
+	{
+		dir: "src/hub/migrations",
+		header: 'import type { Migration } from "../migrate.ts";',
+		body: (names: string[]) =>
+			`export const migrations: readonly Migration[] = [${names.join(", ")}];`,
 	},
 	{
 		dir: "src/cli/commands",

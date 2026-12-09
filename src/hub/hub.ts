@@ -5,6 +5,8 @@ import { closeCodes, ping, pong, type HubFrame } from "../events/protocol.ts";
 import { summarize } from "../events/summarize.ts";
 import type { EventSummary } from "../events/summary.ts";
 import { linkPullRequests } from "./branches.ts";
+import { migrate } from "./migrate.ts";
+import { migrations } from "./migrations/index.ts";
 import {
 	bounds,
 	hubId,
@@ -12,7 +14,6 @@ import {
 	findDelivery,
 	insertEvent,
 	maxStoredPayloadBytes,
-	migrate,
 	oldestReceivedAt,
 	prune,
 	retention,
@@ -39,7 +40,10 @@ export type IngestResult =
 export class RlyHub extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
-		void ctx.blockConcurrencyWhile(async () => migrate(ctx.storage.sql));
+		void ctx.blockConcurrencyWhile(async () => {
+			const schema = migrate(ctx.storage, migrations);
+			if (schema.from !== schema.to) log({ schema });
+		});
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(ping, pong));
 	}
 

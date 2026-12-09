@@ -85,6 +85,10 @@ Fields GitHub doesn't send are left out, and `prs` is always there. Workflow run
 
 The socket's first frame is `{"type":"hello","hub":<instance id>,"seq":<newest>,"oldest":<oldest kept>,"replay":<backlog size>}`, then each event comes as `{"type":"event","event":{…}}`. If `oldest` is past your `since + 1`, retention dropped events you hadn't seen. Seqs only compare within one hub instance: resume with `?since=<seq>&hub=<id>`, and a hub that was reset since replays everything it has. Send `ping` to get `pong`. Close code 4001 means the token was revoked.
 
+### Schema changes
+
+The hub's SQLite schema is versioned. Each change is a new file in `src/hub/migrations/` (`v002.ts`, then `v003.ts`), and a deployed hub runs the ones it hasn't on its next start, each in its own transaction. Never edit a migration a hub may have run: add the next one. Durable Objects refuse `PRAGMA user_version`, so the version is kept in the `meta` table.
+
 ### Run it locally
 
 ```sh
@@ -99,4 +103,4 @@ pnpm dev
 | `pnpm dev` | runs the hub locally with `wrangler dev` |
 | `pnpm check` | everything CI runs: generated files, format, lint, types, tests with coverage |
 | `pnpm deploy` | deploys the hub with `wrangler deploy` |
-| `pnpm gen` | regenerates the indexes in `src/events/kinds` and `src/cli/commands`, so adding a kind or a command is adding a file |
+| `pnpm gen` | regenerates the indexes in `src/events/kinds`, `src/hub/migrations` and `src/cli/commands`, so adding a kind, a migration or a command is adding a file |
