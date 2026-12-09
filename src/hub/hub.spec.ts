@@ -286,6 +286,25 @@ describe("pull requests from branches", () => {
 });
 
 describe("retention", () => {
+	it("should stop scheduling once nothing is left to expire", async () => {
+		// Arrange
+		await deliver(fixtures["pull_request.opened"]);
+		const hub = env.HUB.getByName("hub");
+		await runInDurableObject(hub, (_instance, state) => {
+			state.storage.sql.exec(
+				"UPDATE events SET received_at = ?",
+				Date.now() - retention.maxAgeMs - 1,
+			);
+		});
+
+		// Act
+		await runDurableObjectAlarm(hub);
+		const again = await runDurableObjectAlarm(hub);
+
+		// Assert
+		expect(again).toBe(false);
+	});
+
 	it("should drop events older than 7 days when the alarm runs", async () => {
 		// Arrange
 		await deliver(fixtures["pull_request.opened"]);

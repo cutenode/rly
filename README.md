@@ -2,7 +2,63 @@
 
 GitHub webhooks for local agents. You deploy a small hub to your own Cloudflare account, point your repos' webhooks at it, and every agent on your machine reads events from one local connection instead of polling GitHub.
 
-Work in progress: the hub and the local client work, one-command setup is next.
+Work in progress: the hub and the local client work. One-command setup (`rly setup`, `rly tokens`, `rly doctor`, `rly guide`) is next.
+
+## The client
+
+```sh
+npm install --global @cutenode/rly
+```
+
+It needs a hub URL and a token, from `--hub` and `--token`, `RLY_HUB` and `RLY_TOKEN`, or `~/.config/rly/config.json`:
+
+```json
+{ "hub": "https://rly.example.workers.dev", "token": "rly_…" }
+```
+
+Run one `rly mirror` per machine. It holds the only connection to the hub and writes every event to files under `~/.local/state/rly/events/`. `rly tail` and `rly wait` read those files while a mirror runs and connect to the hub themselves when none does, so every agent on the machine shares one connection.
+
+| Command | What it does |
+| --- | --- |
+| `rly mirror` | keeps the connection and writes the files below. `--since 0` backfills what the hub has |
+| `rly tail` | prints matching events until stopped. Built for Claude Code's Monitor: `rly tail --json --pr 874` |
+| `rly wait` | prints the first matching event and exits. `--timeout` defaults to 30m |
+
+`tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind` and `--action`, each repeatable or comma-separated. `--since` takes a seq or a duration (`10m`), so an agent that just pushed can catch an event that beat it to the wait:
+
+```sh
+rly wait --pr 874 --kind workflow_run --action completed --since 5m --json
+```
+
+Every command takes `--json`: events print as the summary lines above, and errors print to stderr as `{"error", "why", "fix"}`.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | done, or `wait` found a match |
+| 1 | error: no hub or token, the hub refused the token, a file couldn't be written |
+| 2 | bad flags or arguments |
+| 124 | `wait` timed out |
+
+### Mirror files
+
+```
+events/all.jsonl                       every event
+events/<owner>/<repo>/all.jsonl        that repo's events
+events/<owner>/<repo>/pr-<n>.jsonl     events for one pull request
+events/<owner>/<repo>/branch-<name>.jsonl
+```
+
+So `tail -F` on one file works too. Branch names are URI-encoded: `bnb/fix` is `branch-bnb%2Ffix.jsonl`. Workflow jobs and check runs go to PR and branch files only when they fail, so a first failure shows before its run ends without every queued job landing there. Files idle for 7 days are deleted, and an `all.jsonl` over 50 MB moves to `all.jsonl.1`.
+
+After a reconnect or a restart, mirror writes a line rly makes itself:
+
+```json
+{"kind":"resumed","at":"…","seq":57,"from":51,"replayed":6,"downMs":42000}
+```
+
+It goes to every `all.jsonl`. Events from the gap were written above it, so nothing is lost. When `missed` (seqs retention dropped first) or `reset` (the hub started over) is set, it goes to every file, and whoever watches a pull request should reread its state once. `tail` prints the same line when it reconnects.
+
+The client logs to `~/.local/state/rly/logs/` as NDJSON, never to stdout.
 
 ## The hub
 
@@ -43,3 +99,4 @@ pnpm dev
 | `pnpm dev` | runs the hub locally with `wrangler dev` |
 | `pnpm check` | everything CI runs: generated files, format, lint, types, tests with coverage |
 | `pnpm deploy` | deploys the hub with `wrangler deploy` |
+| `pnpm gen` | regenerates the indexes in `src/events/kinds` and `src/cli/commands`, so adding a kind or a command is adding a file |

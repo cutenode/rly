@@ -18,7 +18,7 @@ export const pong = "pong";
 /** Close codes the hub uses. Clients stop reconnecting on these. */
 export const closeCodes = { tokenRevoked: 4001 } as const;
 
-const eventSummarySchema: v.GenericSchema<EventSummary> = v.object({
+export const eventSummarySchema: v.GenericSchema<EventSummary> = v.object({
 	seq: v.number(),
 	at: v.string(),
 	delivery: v.string(),

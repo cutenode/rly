@@ -5,7 +5,7 @@
 	"license": "MIT",
 	"repository": "github:cutenode/rly",
 	"bin": {
-		"rly": "dist/cli/main.js"
+		"rly": "dist/cli/bin.js"
 	},
 	"files": [
 		"dist",
@@ -19,7 +19,7 @@
 		"build": "tsc -p tsconfig.build.json",
 		"check": "pnpm gen --check && oxfmt --check && oxlint --deny-warnings && tsc -p . && tsc -p src/hub && vitest run --coverage",
 		"deploy": "wrangler deploy",
-		"gen": "node scripts/gen-kinds.ts",
+		"gen": "node scripts/gen-index.ts",
 		"types": "wrangler types src/hub/worker-configuration.d.ts",
 		"test": "vitest run",
 		"coverage": "vitest run --coverage",

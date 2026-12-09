@@ -1,0 +1,153 @@
+import { mkdtemp, readdir, stat, utimes, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import type { EventSummary } from "../events/summary.ts";
+import { maxAllBytes, maxIdleMs, resumedTargets, targets, tidy } from "./mirror.ts";
+
+describe("targets", () => {
+	it("should file a pull request event by repo, PR and branch", () => {
+		expect(targets(event({ kind: "pull_request", prs: [874], branch: "bnb/fix" }))).toEqual([
+			"all.jsonl",
+			"cutenode/nodevu/all.jsonl",
+			"cutenode/nodevu/pr-874.jsonl",
+			"cutenode/nodevu/branch-bnb%2Ffix.jsonl",
+		]);
+	});
+
+	it("should file a failed job by PR and branch, so it shows before the run ends", () => {
+		// Arrange
+		const failedJob = event({
+			kind: "workflow_job",
+			conclusion: "failure",
+			prs: [874],
+			branch: "bnb/fix",
+		});
+
+		// Act
+		const files = targets(failedJob);
+
+		// Assert
+		expect(files).toContain("cutenode/nodevu/pr-874.jsonl");
+		expect(files).toContain("cutenode/nodevu/branch-bnb%2Ffix.jsonl");
+	});
+
+	it("should keep queued and passing jobs out of PR and branch files", () => {
+		// Arrange
+		const queued = event({ kind: "workflow_job", status: "queued", prs: [874], branch: "main" });
+		const passed = event({ kind: "check_run", conclusion: "success", prs: [874], branch: "main" });
+
+		// Act
+		const files = [targets(queued), targets(passed)];
+
+		// Assert
+		expect(files).toEqual([
+			["all.jsonl", "cutenode/nodevu/all.jsonl"],
+			["all.jsonl", "cutenode/nodevu/all.jsonl"],
+		]);
+	});
+
+	it("should file org events under the org and the rest only in all.jsonl", () => {
+		expect(targets(event({ repo: undefined, org: "cutenode" }))).toEqual([
+			"all.jsonl",
+			"cutenode/all.jsonl",
+		]);
+		expect(targets(event({ repo: undefined }))).toEqual(["all.jsonl"]);
+	});
+
+	it("should always write every event to all.jsonl", async () => {
+		await fc.assert(
+			fc.property(
+				fc.record({
+					kind: fc.constantFrom("pull_request", "workflow_job", "check_run", "push", "ping"),
+					conclusion: fc.option(fc.constantFrom("failure", "success", "cancelled"), {
+						nil: undefined,
+					}),
+					prs: fc.array(fc.nat()),
+					branch: fc.option(fc.string({ minLength: 1 }), { nil: undefined }),
+				}),
+				(fields) => {
+					expect(targets(event(fields))[0]).toBe("all.jsonl");
+				},
+			),
+		);
+	});
+});
+
+describe("tidy", () => {
+	it("should delete idle PR and branch files and rotate a big all.jsonl", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-tidy-"));
+		const now = Date.now();
+		await mkdir(join(dir, "cutenode/nodevu"), { recursive: true });
+		await writeFile(join(dir, "cutenode/nodevu/pr-1.jsonl"), "{}\n");
+		await writeFile(join(dir, "cutenode/nodevu/pr-2.jsonl"), "{}\n");
+		await writeFile(join(dir, "all.jsonl"), Buffer.alloc(maxAllBytes + 1));
+		const old = new Date(now - maxIdleMs - 1000);
+		await utimes(join(dir, "cutenode/nodevu/pr-1.jsonl"), old, old);
+
+		// Act
+		const result = await tidy(dir, now);
+
+		// Assert
+		expect(result).toEqual({ deleted: 1, rotated: 1 });
+		expect((await readdir(dir, { recursive: true })).toSorted()).toEqual([
+			"all.jsonl.1",
+			"cutenode",
+			"cutenode/nodevu",
+			"cutenode/nodevu/pr-2.jsonl",
+		]);
+		expect((await stat(join(dir, "all.jsonl.1"))).size).toBe(maxAllBytes + 1);
+	});
+});
+
+describe("resumedTargets", () => {
+	it("should tell only all.jsonl files when nothing was lost, and every file when something was", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-resumed-"));
+		await mkdir(join(dir, "cutenode/nodevu"), { recursive: true });
+		for (const file of ["all.jsonl", "cutenode/nodevu/all.jsonl", "cutenode/nodevu/pr-874.jsonl"]) {
+			await writeFile(join(dir, file), "");
+		}
+		const base = { kind: "resumed", at: "", seq: 9, from: 5, replayed: 4 } as const;
+
+		// Act
+		const fine = await resumedTargets(dir, base);
+		const lost = await resumedTargets(dir, { ...base, missed: { from: 6, to: 7 } });
+
+		// Assert
+		expect(fine).toEqual(["all.jsonl", "cutenode/nodevu/all.jsonl"]);
+		expect(lost).toEqual([
+			"all.jsonl",
+			"cutenode/nodevu/all.jsonl",
+			"cutenode/nodevu/pr-874.jsonl",
+		]);
+	});
+
+	it("should start all.jsonl when the folder is new", async () => {
+		expect(
+			await resumedTargets(join(tmpdir(), "rly-missing-folder"), {
+				kind: "resumed",
+				at: "",
+				seq: 1,
+				from: 0,
+				replayed: 1,
+			}),
+		).toEqual(["all.jsonl"]);
+	});
+});
+
+// Helpers
+
+function event(fields: Partial<EventSummary>): EventSummary {
+	return {
+		seq: 1,
+		at: "2026-12-09T15:00:00.000Z",
+		delivery: "d",
+		kind: "pull_request",
+		repo: "cutenode/nodevu",
+		prs: [],
+		...fields,
+	};
+}

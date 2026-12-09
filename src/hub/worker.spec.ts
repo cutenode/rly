@@ -246,6 +246,23 @@ describe("/admin/tokens", () => {
 		expect(await response.json()).toMatchObject({ fix: expect.stringContaining("ADMIN_TOKEN") });
 	});
 
+	it("should refuse other methods and a body that isn't JSON", async () => {
+		// Arrange
+		const admin = { Authorization: `Bearer ${adminToken}` };
+
+		// Act
+		const postList = await hubFetch(paths.tokens, { method: "POST", headers: admin });
+		const patch = await hubFetch(`${paths.tokens}/laptop`, { method: "PATCH", headers: admin });
+		const notJson = await hubFetch(`${paths.tokens}/laptop`, {
+			method: "PUT",
+			headers: admin,
+			body: "{",
+		});
+
+		// Assert
+		expect([postList.status, patch.status, notJson.status]).toEqual([405, 405, 400]);
+	});
+
 	it("should refuse a wrong admin token", async () => {
 		// Act
 		const response = await hubFetch(paths.tokens, { headers: { Authorization: "Bearer guess" } });
