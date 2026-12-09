@@ -21,7 +21,7 @@ export interface Context {
 	connection(): Promise<Connection>;
 	/** Prints one event or resumed line: JSON with --json, readable text without. */
 	print(line: Line): void;
-	/** Prints a status message: a JSON object with --json, its `message` without. */
+	/** Prints a status message to stderr: a JSON object with --json, its `message` without. */
 	status(fields: { message: string } & Record<string, unknown>): void;
 }
 

@@ -17,6 +17,8 @@ export interface FakeHub {
 	/** Drops every socket without a close handshake, like a network drop. */
 	drop(): void;
 	revoke(): void;
+	/** Sends text that isn't a frame, as a newer or broken hub might. */
+	sendRaw(text: string): void;
 	/** Forget events below this seq, as retention would. */
 	retainFrom(seq: number): void;
 	/** Forget everything and start seqs over, as a new hub would. */
@@ -28,6 +30,7 @@ export interface FakeHub {
 export async function startFakeHub(): Promise<FakeHub> {
 	let events: EventSummary[] = [];
 	let latest = 0;
+	let instance = 1;
 	const sockets = new Set<WebSocket>();
 	const server: Server = createServer((_request, response) => {
 		response.writeHead(404).end();
@@ -52,10 +55,14 @@ export async function startFakeHub(): Promise<FakeHub> {
 			ws.on("message", (data) => {
 				if (data.toString() === ping && hub.answerPings) ws.send(pong);
 			});
-			const from = since === null ? latest : since > latest ? 0 : since;
+			const theirHub = url.searchParams.get("hub");
+			const reset =
+				since !== null && ((theirHub !== null && theirHub !== `hub-${instance}`) || since > latest);
+			const from = since === null ? latest : reset ? 0 : since;
 			const backlog = events.filter((event) => event.seq > from);
 			send(ws, {
 				type: "hello",
+				hub: `hub-${instance}`,
 				seq: latest,
 				oldest: events[0]?.seq ?? latest + 1,
 				replay: backlog.length,
@@ -88,6 +95,9 @@ export async function startFakeHub(): Promise<FakeHub> {
 		drop() {
 			for (const ws of sockets) ws.terminate();
 		},
+		sendRaw(text) {
+			for (const ws of sockets) ws.send(text);
+		},
 		revoke() {
 			for (const ws of sockets) ws.close(closeCodes.tokenRevoked, "token revoked");
 		},
@@ -97,6 +107,7 @@ export async function startFakeHub(): Promise<FakeHub> {
 		reset() {
 			events = [];
 			latest = 0;
+			instance += 1;
 		},
 		async close() {
 			for (const ws of sockets) ws.terminate();

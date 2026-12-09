@@ -3,8 +3,9 @@ import { parseFrame } from "./protocol.ts";
 
 describe("parseFrame", () => {
 	it("should read hello and event frames", () => {
-		expect(parseFrame('{"type":"hello","seq":3,"oldest":1,"replay":2}')).toEqual({
+		expect(parseFrame('{"type":"hello","hub":"h1","seq":3,"oldest":1,"replay":2}')).toEqual({
 			type: "hello",
+			hub: "h1",
 			seq: 3,
 			oldest: 1,
 			replay: 2,

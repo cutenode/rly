@@ -40,12 +40,19 @@ export const eventSummarySchema: v.GenericSchema<EventSummary> = v.object({
 
 const frameSchema = v.variant("type", [
 	/**
-	 * First frame on every connection. `seq` is the newest event the hub holds (0 when empty)
-	 * and `oldest` the oldest it still keeps (`seq + 1` when empty). `replay` backlog
-	 * events follow before live ones. A `since` above `seq` means the hub was reset, and it
-	 * replays everything it has.
+	 * First frame on every connection. `hub` names this hub instance: seqs only compare
+	 * within one. `seq` is the newest event it holds (0 when empty) and `oldest` the oldest
+	 * it still keeps (`seq + 1` when empty). `replay` backlog events follow before live ones.
+	 * A client resuming with another instance's `hub`, or a `since` above `seq`, gets
+	 * everything the hub has.
 	 */
-	v.object({ type: v.literal("hello"), seq: v.number(), oldest: v.number(), replay: v.number() }),
+	v.object({
+		type: v.literal("hello"),
+		hub: v.string(),
+		seq: v.number(),
+		oldest: v.number(),
+		replay: v.number(),
+	}),
 	v.object({ type: v.literal("event"), event: eventSummarySchema }),
 ]);
 

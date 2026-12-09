@@ -50,8 +50,8 @@ export async function run(argv: string[], io: Io): Promise<ExitCode> {
 				json,
 				connection: async () => resolveConnection(globals, io.env, await readConfig(dirs)),
 				print: (line) => io.stdout(`${json ? JSON.stringify(line) : formatLine(line)}\n`),
-				status: (fields) =>
-					json ? io.stdout(`${JSON.stringify(fields)}\n`) : io.stderr(`${fields.message}\n`),
+				// stdout only ever carries events, so status goes to stderr either way.
+				status: (fields) => io.stderr(`${json ? JSON.stringify(fields) : fields.message}\n`),
 			};
 			exitCode = await spec.run(context, flags);
 		});

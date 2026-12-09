@@ -1,10 +1,20 @@
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	symlink,
+	utimes,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { goodToken, startFakeHub, type FakeHub } from "../../test/fake-hub.ts";
 import { run } from "./main.ts";
+import { hashToken, lockMirror, writeMirrorState } from "./state.ts";
 
 let hub: FakeHub;
 let home: string;
@@ -54,6 +64,26 @@ describe("rly wait", () => {
 
 		// Assert
 		expect([bySeq.code, byTime.code, tooLate.code]).toEqual([0, 0, 124]);
+	});
+});
+
+describe("a reset hub", () => {
+	it("should still match its events when their seqs are below --since", async () => {
+		// Arrange
+		hub.push();
+		hub.push();
+		hub.push();
+		const waiting = cli(["wait", "--pr", "9", "--since", "2", "--json"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		hub.drop();
+		hub.reset();
+		hub.push({ prs: [9] });
+		const result = await waiting.done;
+
+		// Assert
+		expect(result.lines()).toEqual([expect.objectContaining({ seq: 1, prs: [9] })]);
 	});
 });
 
@@ -174,13 +204,19 @@ describe("rly mirror", () => {
 		// Act
 		hub.push();
 		await until(() => tailing.stdout().length > 0);
+		hub.drop();
+		await until(() => tailing.stdout().includes("resumed"));
 		tailing.stop();
 		mirror.stop();
 		const [result] = await Promise.all([tailing.done, mirror.done]);
 
 		// Assert
-		expect(result.lines()).toEqual([expect.objectContaining({ seq: 1 })]);
-		expect(hub.connections).toEqual([null]);
+		expect(result.lines()).toEqual([
+			expect.objectContaining({ seq: 1 }),
+			expect.objectContaining({ kind: "resumed", from: 1 }),
+		]);
+		// Both are the mirror's: its first connection and its reconnect.
+		expect(hub.connections).toEqual([null, 1]);
 	});
 
 	it("should send tail and wait to the hub when its files start too late", async () => {
@@ -201,10 +237,129 @@ describe("rly mirror", () => {
 		expect(hub.connections).toEqual([null, 0]);
 	});
 
-	it("should take over the lock of a mirror that died", async () => {
+	it("should move tail and wait to the hub when the mirror stops", async () => {
+		// Arrange
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+		const waiting = cli(["wait", "--pr", "99", "--json"]);
+		await sleep(100);
+
+		// Act
+		mirror.stop();
+		await mirror.done;
+		hub.push({ prs: [99] });
+		const result = await waiting.done;
+
+		// Assert
+		expect(result.lines()).toEqual([expect.objectContaining({ seq: 1, prs: [99] })]);
+		expect(hub.connections).toEqual([null, 0]);
+	});
+
+	it("should leave tail and wait with another token to the hub", async () => {
+		// Arrange
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		const result = await cli(["wait", "--json"], { RLY_TOKEN: "rly_other" }).done;
+		mirror.stop();
+		await mirror.done;
+
+		// Assert
+		expect(JSON.parse(result.stderr)).toMatchObject({ error: "the hub refused this token" });
+	});
+
+	it("should record a relative --dir as an absolute one", async () => {
+		// Arrange
+		const relativeDir = relative(process.cwd(), join(home, "elsewhere"));
+		const mirror = cli(["mirror", "--dir", relativeDir]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		const state = JSON.parse(await readFile(join(home, "state/rly/mirror.json"), "utf8")) as {
+			dir: string;
+		};
+		mirror.stop();
+		await mirror.done;
+
+		// Assert
+		expect(state.dir).toBe(join(home, "elsewhere"));
+	});
+
+	it("should stop with an error when its lock is taken away", async () => {
+		// Arrange
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		await rm(join(home, "state/rly/mirror.lock"), { recursive: true });
+		const result = await mirror.done;
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("lost the mirror lock");
+	});
+
+	it("should keep writing when tidying fails", async () => {
+		// Arrange
+		await mkdir(join(home, "state/rly/events"), { recursive: true });
+		await symlink(join(home, "nowhere"), join(home, "state/rly/events/broken.jsonl"));
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		hub.push();
+		await until(async () => (await eventsFile("all.jsonl")).length > 0);
+		mirror.stop();
+		const result = await mirror.done;
+
+		// Assert
+		expect(result.code).toBe(0);
+	});
+
+	it("should skip lines repeated or torn by a mirror crash", async () => {
+		// Arrange
+		const dirs = { config: join(home, "config/rly"), state: join(home, "state/rly") };
+		const release = await lockMirror(dirs, () => {});
+		const dir = join(home, "state/rly/events");
+		await writeMirrorState(dirs, { hub: hub.url, tokenHash: hashToken(goodToken), dir });
+		await mkdir(dir, { recursive: true });
+		await writeFile(
+			join(dir, "all.jsonl"),
+			[pingLine(1), pingLine(2), pingLine(2), "{torn", pingLine(3), ""].join("\n"),
+		);
+
+		// Act
+		const tailing = cli(["tail", "--since", "0", "--json"]);
+		await until(() => tailing.stdout().split("\n").length > 3);
+		tailing.stop();
+		const result = await tailing.done;
+		await release();
+
+		// Assert
+		expect(result.lines()).toEqual([1, 2, 3].map((seq) => expect.objectContaining({ seq })));
+		expect(hub.connections).toEqual([]);
+	});
+
+	it("should ignore a mirror.json it can't read", async () => {
 		// Arrange
 		await mkdir(join(home, "state/rly"), { recursive: true });
-		await writeFile(join(home, "state/rly/mirror.lock"), "999999");
+		await writeFile(join(home, "state/rly/mirror.json"), "{half");
+		hub.push({ prs: [3] });
+
+		// Act
+		const result = await cli(["wait", "--pr", "3", "--since", "0", "--json"]).done;
+
+		// Assert
+		expect(result.code).toBe(0);
+	});
+
+	it("should take over the lock of a mirror that died", async () => {
+		// Arrange
+		// What a mirror killed with SIGKILL leaves: a lock nobody has refreshed for a while.
+		await mkdir(join(home, "state/rly/mirror.lock"), { recursive: true });
+		const longAgo = new Date(Date.now() - 60_000);
+		await utimes(join(home, "state/rly/mirror.lock"), longAgo, longAgo);
 
 		// Act
 		const mirror = cli(["mirror"]);
@@ -301,6 +456,19 @@ describe("errors", () => {
 		expect([badDuration.code, unknownFlag.code, badPr.code, badSeq.code]).toEqual([2, 2, 2, 2]);
 	});
 
+	it("should refuse a timeout longer than Node can wait", async () => {
+		expect((await cli(["wait", "--timeout", "30d"]).done).code).toBe(2);
+	});
+
+	it("should keep stdout for events only, even with --json", async () => {
+		// Act
+		const result = await cli(["wait", "--pr", "1", "--timeout", "50ms", "--json"]).done;
+
+		// Assert
+		expect(result.stdout).toBe("");
+		expect(JSON.parse(result.stderr)).toMatchObject({ timeout: true });
+	});
+
 	it("should list the exit codes in --help", async () => {
 		// Act
 		const result = await cli(["--help"]).done;
@@ -386,6 +554,17 @@ function cli(argv: string[], env: Record<string, string> = {}) {
 				.map((line) => JSON.parse(line) as unknown),
 	}));
 	return { done, stop: () => stop.abort(), stdout: () => stdout };
+}
+
+/** An event line as mirror writes it. */
+function pingLine(seq: number): string {
+	return JSON.stringify({
+		seq,
+		at: new Date().toISOString(),
+		delivery: `d${seq}`,
+		kind: "ping",
+		prs: [],
+	});
 }
 
 async function eventsFile(file: string): Promise<string> {

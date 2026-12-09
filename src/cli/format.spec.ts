@@ -26,7 +26,7 @@ describe("formatLine", () => {
 
 	it("should say when a resume lost events or found a reset hub", () => {
 		// Arrange
-		const base = { type: "ready", seq: 9, replayed: 2, resumedFrom: 4 } as const;
+		const base = { type: "ready", hubId: "h", seq: 9, replayed: 2, resumedFrom: 4 } as const;
 
 		// Act
 		const texts = [
@@ -50,6 +50,7 @@ describe("resumedLine", () => {
 		const line = resumedLine(
 			{
 				type: "ready",
+				hubId: "h",
 				seq: 9,
 				replayed: 0,
 				resumedFrom: 4,

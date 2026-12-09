@@ -47,9 +47,10 @@ describe("summarize", () => {
 	it("should take a workflow run's pull requests and run id", () => {
 		// Arrange
 		const { kind, payload } = fixtures["workflow_run.completed"];
+		const intoThisRepo = { ...payload, repository: { ...payload.repository, id: 186853002 } };
 
 		// Act
-		const summary = summarize(kind, payload);
+		const summary = summarize(kind, intoThisRepo);
 
 		// Assert
 		expect(summary).toMatchObject({
@@ -59,6 +60,17 @@ describe("summarize", () => {
 			branch: "master",
 		});
 		expect(summary).not.toHaveProperty("name");
+	});
+
+	it("should leave out pull requests into another repo, like a fork's upstream", () => {
+		// Arrange: this example run is in octo-org/octo-repo, its listed PR into Codertocat/Hello-World.
+		const { kind, payload } = fixtures["workflow_run.completed"];
+
+		// Act
+		const summary = summarize(kind, payload);
+
+		// Assert
+		expect(summary.prs).toEqual([]);
 	});
 
 	it("should give a workflow job its workflow name and branch but no pull request", () => {

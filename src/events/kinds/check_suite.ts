@@ -1,7 +1,7 @@
-import { defineKind } from "../summary.ts";
+import { defineKind, ownPullRequests } from "../summary.ts";
 
-export default defineKind("check_suite", ({ check_suite: suite }) => ({
-	prs: suite.pull_requests.map((pr) => pr.number),
+export default defineKind("check_suite", ({ check_suite: suite, repository }) => ({
+	prs: ownPullRequests(suite.pull_requests, repository.id),
 	sha: suite.head_sha,
 	branch: suite.head_branch ?? undefined,
 	name: suite.app.name,

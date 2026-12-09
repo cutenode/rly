@@ -19,6 +19,10 @@ export default defineCommand<FilterFlags & { timeout: string }>({
 	async run(context, flags) {
 		const filter = filterFrom(flags);
 		const timeoutMs = parseDuration(flags.timeout);
+		// Node timers can't wait longer than this, about 24.8 days.
+		if (timeoutMs > 2_147_483_647) {
+			throw new CliError("--timeout can be at most 24d", { exitCode: exitCodes.usage });
+		}
 		const done = new AbortController();
 		const signal = AbortSignal.any([
 			context.io.signal,

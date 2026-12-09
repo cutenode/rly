@@ -7,6 +7,7 @@ import type { EventSummary } from "../events/summary.ts";
 import { linkPullRequests } from "./branches.ts";
 import {
 	bounds,
+	hubId,
 	eventsAfter,
 	findDelivery,
 	insertEvent,
@@ -80,7 +81,8 @@ export class RlyHub extends DurableObject<Env> {
 		}
 		const scope = await this.authenticate(request);
 		if (!scope) return Response.json({ error: "unknown or revoked token" }, { status: 401 });
-		const sinceParam = new URL(request.url).searchParams.get("since");
+		const url = new URL(request.url);
+		const sinceParam = url.searchParams.get("since");
 		const since = sinceParam === null ? undefined : Number(sinceParam);
 		if (since !== undefined && !(Number.isSafeInteger(since) && since >= 0)) {
 			return Response.json({ error: "since must be a seq, 0 or more" }, { status: 400 });
@@ -92,14 +94,18 @@ export class RlyHub extends DurableObject<Env> {
 		touchToken(this.ctx.storage.sql, scope.name, Date.now());
 
 		const { seq, oldest } = bounds(this.ctx.storage.sql);
-		// Without since a client only wants live events. A since past the newest seq means the hub was reset.
+		const hub = hubId(this.ctx.storage.sql);
+		// Without since a client only wants live events. A since from another hub instance,
+		// or past the newest seq, means the hub was reset: the client gets everything.
+		const theirHub = url.searchParams.get("hub");
+		const reset = since !== undefined && ((theirHub !== null && theirHub !== hub) || since > seq);
 		const backlog =
 			since === undefined
 				? []
-				: eventsAfter(this.ctx.storage.sql, since > seq ? 0 : since).filter((event) =>
+				: eventsAfter(this.ctx.storage.sql, reset ? 0 : since).filter((event) =>
 						inScope(scope.repos, event),
 					);
-		send(server, { type: "hello", seq, oldest, replay: backlog.length });
+		send(server, { type: "hello", hub, seq, oldest, replay: backlog.length });
 		for (const event of backlog) send(server, { type: "event", event });
 		log({ socket: { token: scope.name, since, seq, oldest, replay: backlog.length } });
 		return new Response(null, { status: 101, webSocket: client });

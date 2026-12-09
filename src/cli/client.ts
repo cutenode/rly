@@ -10,6 +10,8 @@ import { CliError } from "./errors.ts";
 export interface SubscribeOptions extends Connection {
 	/** Replay events after this seq first. Leave it out for live events only. */
 	since?: number | undefined;
+	/** The hub instance `since` came from. A different one means the hub was reset. */
+	hubId?: string | undefined;
 	signal?: AbortSignal | undefined;
 	/** How often to check the socket is alive. A ping unanswered for one interval drops it. */
 	heartbeatMs?: number;
@@ -20,6 +22,8 @@ export interface SubscribeOptions extends Connection {
 /** Sent once per connection, after its backlog. */
 export interface Ready {
 	type: "ready";
+	/** The hub instance. Seqs only compare within one. */
+	hubId: string;
 	/** The newest seq the hub holds. */
 	seq: number;
 	replayed: number;
@@ -29,11 +33,12 @@ export interface Ready {
 	downMs?: number;
 	/** Seqs retention dropped before this client read them. */
 	missed?: { from: number; to: number };
-	/** The hub's newest seq was below the cursor: it was reset and the client got all it has. */
+	/** The hub was reset since the cursor was saved, and the client got all it has. */
 	reset?: boolean;
 }
 
-export type Item = { type: "event"; event: EventSummary } | Ready;
+/** `reset` marks events from a hub found reset on this connection: their seqs start over. */
+export type Item = { type: "event"; event: EventSummary; reset?: true } | Ready;
 
 /**
  * Streams events from a hub, reconnecting with backoff and resuming from the last seq
@@ -43,6 +48,7 @@ export type Item = { type: "event"; event: EventSummary } | Ready;
 export async function* subscribe(options: SubscribeOptions): AsyncGenerator<Item> {
 	const { signal, heartbeatMs = 30_000, maxBackoffMs = 30_000 } = options;
 	let cursor = options.since;
+	let hubId = options.hubId;
 	let attempt = 0;
 	let downSince: number | undefined;
 	for (;;) {
@@ -50,7 +56,8 @@ export async function* subscribe(options: SubscribeOptions): AsyncGenerator<Item
 		const resumedFrom = cursor;
 		let remaining = 0;
 		let ready: Ready | undefined;
-		for await (const item of connectOnce(options, cursor, heartbeatMs)) {
+		let reset = false;
+		for await (const item of connectOnce(options, cursor, hubId, heartbeatMs)) {
 			if (item.type === "closed") {
 				const fatal = fatalError(item, options.hub);
 				if (fatal) throw fatal;
@@ -64,15 +71,17 @@ export async function* subscribe(options: SubscribeOptions): AsyncGenerator<Item
 			if (frame.type === "hello") {
 				attempt = 0;
 				remaining = frame.replay;
-				ready = readyFor(frame, resumedFrom, downSince);
+				ready = readyFor(frame, resumedFrom, hubId, downSince);
 				downSince = undefined;
+				hubId = frame.hub;
 				// A live-only start resumes from here next time.
 				cursor ??= frame.seq;
-				if (ready.reset) cursor = 0;
+				reset = ready.reset === true;
+				if (reset) cursor = 0;
 				log({ connected: { ...ready, hub: options.hub } });
 			} else {
 				cursor = Math.max(cursor ?? 0, frame.event.seq);
-				yield { type: "event", event: frame.event };
+				yield { type: "event", event: frame.event, ...(reset ? { reset: true as const } : {}) };
 				remaining -= 1;
 			}
 			if (ready && remaining <= 0) {
@@ -90,13 +99,15 @@ export async function* subscribe(options: SubscribeOptions): AsyncGenerator<Item
 function readyFor(
 	hello: HubFrame & { type: "hello" },
 	resumedFrom: number | undefined,
+	knownHub: string | undefined,
 	downSince: number | undefined,
 ): Ready {
-	const ready: Ready = { type: "ready", seq: hello.seq, replayed: hello.replay };
+	const ready: Ready = { type: "ready", hubId: hello.hub, seq: hello.seq, replayed: hello.replay };
 	if (downSince !== undefined) ready.downMs = Date.now() - downSince;
 	if (resumedFrom === undefined) return ready;
 	ready.resumedFrom = resumedFrom;
-	if (resumedFrom > hello.seq) ready.reset = true;
+	const otherHub = knownHub !== undefined && knownHub !== hello.hub;
+	if (otherHub || resumedFrom > hello.seq) ready.reset = true;
 	else if (hello.oldest > resumedFrom + 1)
 		ready.missed = { from: resumedFrom + 1, to: hello.oldest - 1 };
 	return ready;
@@ -110,11 +121,13 @@ type Raw =
 function connectOnce(
 	options: SubscribeOptions,
 	since: number | undefined,
+	hubId: string | undefined,
 	heartbeatMs: number,
 ): AsyncIterable<Raw> {
 	const url = new URL(options.hub + paths.events);
 	url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
 	if (since !== undefined) url.searchParams.set("since", String(since));
+	if (since !== undefined && hubId !== undefined) url.searchParams.set("hub", hubId);
 
 	const socket = new WebSocket(url, { headers: { Authorization: `Bearer ${options.token}` } });
 	// Closes the socket when the reader stops early, like wait after its match.
@@ -129,10 +142,11 @@ function connectOnce(
 	const push = (item: Raw) => items.push(item);
 	let alive = true;
 	const heartbeat = setInterval(() => {
-		// No pong since the last ping: the socket is half-open, often after the Mac slept.
+		// Nothing heard for a whole interval: the socket is half-open, often after the Mac
+		// slept, or the handshake hangs. Either way, drop it and reconnect.
 		if (!alive) return socket.terminate();
 		alive = false;
-		socket.send(ping);
+		if (socket.readyState === WebSocket.OPEN) socket.send(ping);
 	}, heartbeatMs);
 	const abort = () => socket.terminate();
 	options.signal?.addEventListener("abort", abort, { once: true });
@@ -148,6 +162,7 @@ function connectOnce(
 		if (text === pong) return;
 		const frame = parseFrame(text);
 		if (frame) push({ type: "frame", frame });
+		else log({ unknownFrame: text.slice(0, 200) });
 	});
 	socket.on("error", () => undefined);
 	socket.on("close", (code, reason) => {

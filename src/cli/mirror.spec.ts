@@ -1,10 +1,18 @@
-import { mkdtemp, readdir, stat, utimes, writeFile, mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { EventSummary } from "../events/summary.ts";
-import { appendLine, maxAllBytes, maxIdleMs, resumedTargets, targets, tidy } from "./mirror.ts";
+import {
+	appendLine,
+	branchFile,
+	maxAllBytes,
+	maxIdleMs,
+	resumedTargets,
+	targets,
+	tidy,
+} from "./mirror.ts";
 
 describe("targets", () => {
 	it("should file a pull request event by repo, PR and branch", () => {
@@ -117,19 +125,41 @@ describe("appendLine", () => {
 		expect(await readdir(root)).toEqual([]);
 	});
 
+	it("should write branches whose encoded names are too long for a file", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-long-"));
+		const branches = ["分支".repeat(40), "a".repeat(300)];
+
+		// Act
+		const written = await Promise.all(
+			branches.map((branch) =>
+				appendLine(dir, targets(event({ branch })) ?? [], event({ branch })),
+			),
+		);
+		const names = branches.map((branch) => branchFile(branch));
+
+		// Assert
+		expect(written).toEqual([true, true]);
+		expect(new Set(names).size).toBe(2);
+		expect(names.every((name) => name.length <= 200)).toBe(true);
+	});
+
 	it("should keep every line inside the folder for any branch name", async () => {
 		// Arrange
 		const dir = await mkdtemp(join(tmpdir(), "rly-branches-"));
 
 		await fc.assert(
-			fc.asyncProperty(fc.string({ minLength: 1 }), async (branch) => {
-				// Act
-				const files = targets(event({ branch })) ?? [];
-				const written = await appendLine(dir, files, event({ branch }));
+			fc.asyncProperty(
+				fc.string({ unit: "binary", minLength: 1, size: "large" }),
+				async (branch) => {
+					// Act
+					const files = targets(event({ branch })) ?? [];
+					const written = await appendLine(dir, files, event({ branch }));
 
-				// Assert
-				expect(written).toBe(true);
-			}),
+					// Assert
+					expect(written).toBe(true);
+				},
+			),
 		);
 	});
 });
@@ -142,7 +172,7 @@ describe("tidy", () => {
 		await mkdir(join(dir, "cutenode/nodevu"), { recursive: true });
 		await writeFile(join(dir, "cutenode/nodevu/pr-1.jsonl"), "{}\n");
 		await writeFile(join(dir, "cutenode/nodevu/pr-2.jsonl"), "{}\n");
-		await writeFile(join(dir, "all.jsonl"), Buffer.alloc(maxAllBytes + 1));
+		await writeFile(join(dir, "all.jsonl"), Buffer.alloc(maxAllBytes + 1, "\n"));
 		const old = new Date(now - maxIdleMs - 1000);
 		await utimes(join(dir, "cutenode/nodevu/pr-1.jsonl"), old, old);
 
@@ -161,12 +191,33 @@ describe("tidy", () => {
 	});
 });
 
+describe("tidy after a crash", () => {
+	it("should end a half-written last line so the next one doesn't join it", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-torn-"));
+		await writeFile(join(dir, "all.jsonl"), '{"seq":1}\n{"seq":2,"at');
+
+		// Act
+		await tidy(dir, Date.now());
+		await appendLine(dir, ["all.jsonl"], event({ seq: 3 }));
+
+		// Assert
+		const lines = (await readFile(join(dir, "all.jsonl"), "utf8")).split("\n");
+		expect(JSON.parse(lines[2] ?? "")).toMatchObject({ seq: 3 });
+	});
+});
+
 describe("resumedTargets", () => {
 	it("should tell only all.jsonl files when nothing was lost, and every file when something was", async () => {
 		// Arrange
 		const dir = await mkdtemp(join(tmpdir(), "rly-resumed-"));
 		await mkdir(join(dir, "cutenode/nodevu"), { recursive: true });
-		for (const file of ["all.jsonl", "cutenode/nodevu/all.jsonl", "cutenode/nodevu/pr-874.jsonl"]) {
+		for (const file of [
+			"all.jsonl",
+			"cutenode/nodevu/all.jsonl",
+			"cutenode/nodevu/pr-874.jsonl",
+			"cutenode/nodevu/branch-install.jsonl",
+		]) {
 			await writeFile(join(dir, file), "");
 		}
 		const base = { kind: "resumed", at: "", seq: 9, from: 5, replayed: 4 } as const;
@@ -180,6 +231,7 @@ describe("resumedTargets", () => {
 		expect(lost).toEqual([
 			"all.jsonl",
 			"cutenode/nodevu/all.jsonl",
+			"cutenode/nodevu/branch-install.jsonl",
 			"cutenode/nodevu/pr-874.jsonl",
 		]);
 	});

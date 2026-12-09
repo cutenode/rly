@@ -58,3 +58,11 @@ export function defineKind<K extends EmitterWebhookEventName>(
 export function branchFromRef(ref: string): string | undefined {
 	return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : undefined;
 }
+
+/** Pull requests listed on a run or check, keeping only those into this repo. GitHub can list a fork's upstream PRs too. */
+export function ownPullRequests(
+	prs: readonly ({ number: number; base: { repo: { id: number } } } | null)[],
+	repositoryId: number,
+): number[] {
+	return prs.flatMap((pr) => (pr && pr.base.repo.id === repositoryId ? [pr.number] : []));
+}

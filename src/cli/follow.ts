@@ -20,7 +20,11 @@ export async function* follow(
 	try {
 		for (;;) {
 			if (signal?.aborted) return;
-			handle ??= await open(file, "r").catch(() => undefined);
+			if (!handle) {
+				handle = await open(file, "r").catch(() => undefined);
+				// Shorter than where we were: it was rotated before we opened it. Start it over.
+				if (handle && (await handle.stat()).size < position) position = 0;
+			}
 			if (handle) {
 				const { bytesRead, buffer } = await handle.read({ position, buffer: Buffer.alloc(65_536) });
 				if (bytesRead > 0) {

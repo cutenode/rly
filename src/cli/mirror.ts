@@ -1,5 +1,6 @@
-import { appendFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { appendFile, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import type { EventSummary } from "../events/summary.ts";
 import type { Line, Resumed } from "./lines.ts";
 
@@ -26,6 +27,7 @@ function isSafeRepo(repo: string): boolean {
  * The files one event goes to, relative to the events folder: `all.jsonl`,
  * `<owner>/<repo>/all.jsonl`, and that repo's `pr-<n>.jsonl` and `branch-<name>.jsonl`.
  * Branch names are URI-encoded into one file name, so `bnb/fix` is `branch-bnb%2Ffix.jsonl`.
+ * Names too long for a file keep a prefix and a hash.
  * Undefined when the event names a repo, org or PR that can't be a path.
  */
 export function targets(event: EventSummary): string[] | undefined {
@@ -42,9 +44,25 @@ export function targets(event: EventSummary): string[] | undefined {
 	if (quiet) return files;
 	for (const pr of event.prs) files.push(join(event.repo, `pr-${pr}.jsonl`));
 	if (event.branch !== undefined) {
-		files.push(join(event.repo, `branch-${encodeURIComponent(event.branch)}.jsonl`));
+		files.push(join(event.repo, branchFile(event.branch)));
 	}
 	return files;
+}
+
+/** Most file systems cap a name at 255 bytes. Longer branches keep a prefix and a hash. */
+const maxNameBytes = 200;
+
+export function branchFile(branch: string): string {
+	const encoded = encodeURIComponent(branch);
+	const name = `branch-${encoded}.jsonl`;
+	if (name.length <= maxNameBytes) return name;
+	const hash = createHash("sha256").update(branch).digest("hex").slice(0, 16);
+	const prefix = encoded.slice(0, 120).replace(/%[\dA-F]?$/, "");
+	return `branch-${prefix}-${hash}.jsonl`;
+}
+
+function isAllFile(file: string): boolean {
+	return basename(file) === "all.jsonl";
 }
 
 /**
@@ -70,11 +88,14 @@ export async function appendLine(dir: string, files: string[], line: Line): Prom
 export async function resumedTargets(dir: string, resumed: Resumed): Promise<string[]> {
 	const lost = resumed.reset === true || resumed.missed !== undefined;
 	const files = await jsonlFiles(dir);
-	const chosen = lost ? files : files.filter((file) => file.endsWith("all.jsonl"));
+	const chosen = lost ? files : files.filter(isAllFile);
 	return chosen.includes("all.jsonl") ? chosen : ["all.jsonl", ...chosen];
 }
 
-/** Deletes PR and branch files idle past the hub's retention, and rotates big all.jsonl files. */
+/**
+ * Deletes PR and branch files idle past the hub's retention, rotates big all.jsonl files,
+ * and ends a line a crash left half-written, so the next line doesn't join it.
+ */
 export async function tidy(
 	dir: string,
 	now: number,
@@ -84,7 +105,8 @@ export async function tidy(
 	for (const file of await jsonlFiles(dir)) {
 		const path = join(dir, file);
 		const info = await stat(path);
-		if (file.endsWith("all.jsonl")) {
+		await endLastLine(path, info.size);
+		if (isAllFile(file)) {
 			if (info.size <= maxAllBytes) continue;
 			await rename(path, `${path}.1`);
 			rotated += 1;
@@ -94,6 +116,14 @@ export async function tidy(
 		}
 	}
 	return { deleted, rotated };
+}
+
+async function endLastLine(path: string, size: number): Promise<void> {
+	if (size === 0) return;
+	const handle = await open(path, "r");
+	const { buffer } = await handle.read({ position: size - 1, length: 1, buffer: Buffer.alloc(1) });
+	await handle.close();
+	if (buffer.toString() !== "\n") await appendFile(path, "\n");
 }
 
 async function jsonlFiles(dir: string): Promise<string[]> {

@@ -33,12 +33,12 @@ describe("the event stream", () => {
 		const { hello } = await readBacklog(stream);
 
 		// Act
-		await deliver(fixtures["workflow_run.completed"]);
+		await deliver(fixtures["check_run.completed"]);
 		const event = await nextEvent(stream);
 
 		// Assert
-		expect(hello).toEqual({ type: "hello", seq: 1, oldest: 1, replay: 0 });
-		expect(event).toMatchObject({ seq: 2, kind: "workflow_run", prs: [2], conclusion: "success" });
+		expect(hello).toEqual({ type: "hello", hub: expect.any(String), seq: 1, oldest: 1, replay: 0 });
+		expect(event).toMatchObject({ seq: 2, kind: "check_run", prs: [2], conclusion: "failure" });
 	});
 
 	it("should replay what came after since, then carry on live", async () => {
@@ -93,6 +93,27 @@ describe("the event stream", () => {
 		// Assert
 		expect(hello.seq).toBe(2);
 		expect(seqs).toEqual([1, 2]);
+	});
+
+	it("should replay everything to a client resuming from another hub, even below the newest seq", async () => {
+		// Arrange
+		const token = await issueToken("laptop", ["*"]);
+		for (const name of [
+			"pull_request.opened",
+			"check_run.completed",
+			"pull_request.closed",
+		] as const) {
+			await deliver(fixtures[name]);
+		}
+		const { hello } = await readBacklog(await connect(token));
+
+		// Act
+		const sameHub = await readBacklog(await connect(token, 1, withHub(hello.hub)));
+		const otherHub = await readBacklog(await connect(token, 1, withHub("an-old-hub")));
+
+		// Assert
+		expect(sameHub.seqs).toEqual([2, 3]);
+		expect(otherHub.seqs).toEqual([1, 2, 3]);
 	});
 
 	it("should keep sockets and seq across an eviction", async () => {
@@ -329,6 +350,11 @@ describe("retention", () => {
 });
 
 // Helpers
+
+/** Connects as a client that last saw hub instance `id`. */
+function withHub(id: string) {
+	return (path: string, init?: RequestInit) => hubFetch(`${path}&hub=${id}`, init);
+}
 
 /** The repo every fixture below is in. */
 const base = "Codertocat/Hello-World";

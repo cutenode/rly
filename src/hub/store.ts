@@ -9,6 +9,9 @@ export type Retention = typeof retention;
 export const maxStoredPayloadBytes = 2_000_000;
 
 export function migrate(sql: SqlStorage): void {
+	// A new id for each new hub, so clients can tell a reset hub from the one they knew.
+	sql.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+	sql.exec("INSERT OR IGNORE INTO meta (key, value) VALUES ('hub_id', ?)", crypto.randomUUID());
 	// AUTOINCREMENT keeps seq increasing even after retention empties the table.
 	sql.exec(`CREATE TABLE IF NOT EXISTS events (
 		seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,6 +112,10 @@ export interface Bounds {
 	seq: number;
 	/** The oldest seq still kept, `seq + 1` when nothing is kept. */
 	oldest: number;
+}
+
+export function hubId(sql: SqlStorage): string {
+	return sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'hub_id'").one().value;
 }
 
 export function bounds(sql: SqlStorage): Bounds {
