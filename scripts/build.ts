@@ -1,5 +1,6 @@
-// Bundles the hub into dist/hub at package build time, so `rly setup` deploys it with
-// `wrangler deploy --no-bundle` and never needs the TypeScript sources or esbuild.
+// Builds the package into a clean dist: the CLI with tsc, and the hub bundled by wrangler,
+// so `rly setup` deploys it with `wrangler deploy --no-bundle` and never needs the
+// TypeScript sources or esbuild.
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parse } from "jsonc-parser";
@@ -7,7 +8,11 @@ import { parse } from "jsonc-parser";
 const root = new URL("../", import.meta.url);
 const outdir = new URL("dist/hub/", root);
 
-rmSync(outdir, { recursive: true, force: true });
+rmSync(new URL("dist/", root), { recursive: true, force: true });
+execFileSync("node_modules/.bin/tsc", ["-p", "tsconfig.build.json"], {
+	cwd: root,
+	stdio: "inherit",
+});
 execFileSync(
 	"node_modules/.bin/wrangler",
 	["deploy", "--dry-run", "--outdir", outdir.pathname, "--config", "wrangler.jsonc"],

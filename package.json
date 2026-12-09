@@ -9,15 +9,18 @@
 	},
 	"files": [
 		"dist",
-		"src/hub",
-		"src/events",
-		"wrangler.jsonc",
+		"!dist/**/*.map",
+		"!dist/**/*.spec.*",
 		"guide.md"
 	],
 	"type": "module",
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
 	"scripts": {
 		"dev": "wrangler dev",
-		"build": "tsc -p tsconfig.build.json && node scripts/build-hub.ts",
+		"build": "node scripts/build.ts",
 		"check": "pnpm gen --check && oxfmt --check && oxlint --deny-warnings && tsc -p . && tsc -p src/hub && vitest run --coverage",
 		"deploy": "wrangler deploy",
 		"gen": "node scripts/gen-index.ts",

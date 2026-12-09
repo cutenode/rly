@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fakeCloud } from "../../test/fake-cloud.ts";
-import { deployHub } from "./wrangler.ts";
+import { deployHub, wranglerVersion } from "./wrangler.ts";
 
 describe("deployHub", () => {
 	it("should say the package is broken when the hub bundle is missing", async () => {
@@ -26,5 +27,17 @@ describe("deployHub", () => {
 		// Assert
 		await expect(deploying).rejects.toThrow("this copy of rly has no hub bundle");
 		expect(cloud.calls).toEqual([]);
+	});
+});
+
+describe("wranglerVersion", () => {
+	it("should be the wrangler the hub is built and tested with", () => {
+		// Arrange
+		const installed = JSON.parse(
+			readFileSync(new URL("../../node_modules/wrangler/package.json", import.meta.url), "utf8"),
+		) as { version: string };
+
+		// Assert
+		expect(wranglerVersion).toBe(installed.version);
 	});
 });

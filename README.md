@@ -147,6 +147,11 @@ pnpm dev
 | Script | What it does |
 | --- | --- |
 | `pnpm dev` | runs the hub locally with `wrangler dev` |
-| `pnpm check` | everything CI runs: generated files, format, lint, types, tests with coverage |
+| `pnpm build` | builds the CLI into `dist/cli` and bundles the hub into `dist/hub`, which `rly setup` deploys |
+| `pnpm check` | everything CI runs: generated files, format, lint, types, tests with coverage. The CLI tests build first and run against the bundled hub |
 | `pnpm deploy` | deploys the hub with `wrangler deploy` |
 | `pnpm gen` | regenerates the indexes in `src/events/kinds`, `src/hub/migrations` and `src/cli/commands`, so adding a kind, a migration or a command is adding a file |
+
+## Publishing
+
+`.github/workflows/publish.yml` publishes `@cutenode/rly` to npm when a GitHub release is published, through npm trusted publishing with provenance, so no npm token is stored anywhere. Before the first release, add that workflow as a trusted publisher for the package on npmjs.com. A test checks what the package ships: `dist` without sources, specs or source maps, and `guide.md`.
