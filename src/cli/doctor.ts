@@ -1,11 +1,11 @@
 import { createLogger } from "evlog";
-import { paths, type Health } from "../events/protocol.ts";
+import { paths, type Health, type SecretName } from "../events/protocol.ts";
 import { checkConnection } from "./client.ts";
 import type { Context } from "./command.ts";
 import { readConfig, resolveConnection, type Config, type Connection } from "./config.ts";
 import { CliError } from "./errors.ts";
 import { findHooks, hookDrift, hookTarget, lastDelivery, type HookTarget } from "./github.ts";
-import { fetchHealth } from "./hub-api.ts";
+import { fetchHealth, secretProblems } from "./hub-api.ts";
 import { runningMirror } from "./state.ts";
 import { version } from "./version.ts";
 import { notSignedIn, whoami } from "./wrangler.ts";
@@ -53,7 +53,11 @@ export async function diagnose(context: Context, timeoutMs: number): Promise<Rep
 	if (config.owner) {
 		checks.push(await checkCloudflare(context, config));
 		if (own) {
-			checks.push(...(await checkHub(own, true, limit())));
+			const secrets = {
+				WEBHOOK_SECRET: config.owner.webhookSecret,
+				ADMIN_TOKEN: config.owner.adminToken,
+			};
+			checks.push(...(await checkHub(own, secrets, limit())));
 			for (const repo of config.owner.repos) {
 				const hookChecks = await checkHook(context, hookTarget(repo), own);
 				checks.push(...hookChecks.map((check) => ({ ...check, hub: own })));
@@ -82,7 +86,9 @@ export async function diagnose(context: Context, timeoutMs: number): Promise<Rep
 		});
 		return report(checks, { ...(own && { own }) });
 	}
-	if (connection.hub !== own) checks.push(...(await checkHub(connection.hub, false, limit())));
+	if (connection.hub !== own) {
+		checks.push(...(await checkHub(connection.hub, undefined, limit())));
+	}
 	checks.push({ ...(await checkToken(context, connection, timeoutMs)), hub: connection.hub });
 	checks.push({ ...(await checkMirror(context, connection)), hub: connection.hub });
 	return report(checks, { ...(own && { own }), reads: connection.hub });
@@ -94,11 +100,19 @@ function report(checks: Check[], hubs: Report["hubs"]): Report {
 	return result;
 }
 
-/** The deploy, then its secrets. Only the owner can fix either. */
-async function checkHub(hub: string, owned: boolean, signal: AbortSignal): Promise<Check[]> {
+/**
+ * The deploy, then its secrets. Only the owner can fix either, and only the owner knows
+ * the secrets, so `expected` is given for the hub this machine deployed.
+ */
+async function checkHub(
+	hub: string,
+	expected: Record<SecretName, string> | undefined,
+	signal: AbortSignal,
+): Promise<Check[]> {
 	const checks: Check[] = [];
+	const owned = expected !== undefined;
 	const health = await checkDeploy(hub, owned, checks, signal);
-	if (health) checks.push(checkSecrets(health, owned));
+	if (health) checks.push(await checkSecrets(health, expected));
 	return checks.map((check) => ({ ...check, hub }));
 }
 
@@ -149,17 +163,20 @@ async function checkDeploy(
 	}
 }
 
-function checkSecrets(health: Health, owned: boolean): Check {
-	const missing = Object.entries(health.secrets)
-		.filter(([, set]) => !set)
-		.map(([name]) => name);
-	if (missing.length === 0)
-		return { name: "secrets", status: "ok", detail: "WEBHOOK_SECRET and ADMIN_TOKEN are set" };
+async function checkSecrets(
+	health: Health,
+	expected: Record<SecretName, string> | undefined,
+): Promise<Check> {
+	const problems = await secretProblems(health, expected);
+	if (problems.length === 0) {
+		const detail = `WEBHOOK_SECRET and ADMIN_TOKEN are set${expected ? " to config.json's" : ""}`;
+		return { name: "secrets", status: "ok", detail };
+	}
 	return {
 		name: "secrets",
 		status: "fail",
-		detail: `${missing.join(" and ")} not set`,
-		fix: owned ? redeploy : askOwner,
+		detail: problems.join(" and "),
+		fix: expected ? redeploy : askOwner,
 	};
 }
 

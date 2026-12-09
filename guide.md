@@ -130,7 +130,7 @@ Adding a name that exists replaces its token. Send the token to its owner privat
 Run `rly doctor --json` first. It returns:
 
 ```json
-{"ok":false,"hubs":{"own":"https://…","reads":"https://…"},"checks":[{"name":"secrets","status":"fail","detail":"ADMIN_TOKEN not set","fix":"rly setup --yes","hub":"https://…"}]}
+{"ok":false,"hubs":{"own":"https://…","reads":"https://…"},"checks":[{"name":"secrets","status":"fail","detail":"ADMIN_TOKEN isn't set","fix":"rly setup --yes","hub":"https://…"}]}
 ```
 
 `ok` is false when any check failed. Warnings don't count. Each check's `fix` is a command to run, or what to ask for.
@@ -140,7 +140,7 @@ Run `rly doctor --json` first. It returns:
 | `cloudflare` | wrangler isn't signed in. The person signs in, or sets `CLOUDFLARE_API_TOKEN` |
 | `config` | no hub or token saved. Run setup, or `setup --connect` |
 | `deploy` | the hub doesn't answer at its URL. The owner reruns `rly setup --yes` |
-| `secrets` | the Worker lacks `WEBHOOK_SECRET` or `ADMIN_TOKEN`. The owner reruns `rly setup --yes` |
+| `secrets` | the Worker lacks `WEBHOOK_SECRET` or `ADMIN_TOKEN`, or, on the owner's machine, holds others than config.json. The owner reruns `rly setup --yes` |
 | `token` | the hub refused the token, or nothing answered. Get a new token from the owner |
 | `hook` | a repo's webhook is missing or drifted. `rly setup --repos <repo> --yes` |
 | `delivery` | GitHub's last delivery failed. 401 means the secrets differ: `rly setup --yes`. No deliveries yet: ping it with the command given |

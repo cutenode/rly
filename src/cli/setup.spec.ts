@@ -1,11 +1,11 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { emitterEventNames } from "@octokit/webhooks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeHome, runCli, type CliHome } from "../../test/cli.ts";
 import { fakeCloud, type FakeCloud } from "../../test/fake-cloud.ts";
 import { goodToken, startFakeHub } from "../../test/fake-hub.ts";
-import type { TokenInfo } from "../events/protocol.ts";
+import { secretFingerprint, type TokenInfo } from "../events/protocol.ts";
 import { checkConnection } from "./client.ts";
 import { writeConfig, type Config } from "./config.ts";
 import { hookEvents } from "./github.ts";
@@ -72,7 +72,10 @@ describe("rly setup", () => {
 			owner: { workerName: "rly", accountId: "account-1", repos: ["cutenode/nodevu"] },
 		});
 		expect(await fetchHealth(output.hub)).toMatchObject({
-			secrets: { WEBHOOK_SECRET: true, ADMIN_TOKEN: true },
+			secrets: {
+				WEBHOOK_SECRET: await secretFingerprint(config.owner?.webhookSecret ?? ""),
+				ADMIN_TOKEN: await secretFingerprint(config.owner?.adminToken ?? ""),
+			},
 		});
 		expect(
 			await checkConnection(
@@ -407,6 +410,40 @@ describe("rly setup when things are slow or broken", () => {
 		// Assert
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("the hub's secrets didn't take");
+	});
+
+	it("should wait for new secrets to replace a lost config's before using them", async () => {
+		// Arrange
+		await setup(["--repos", "cutenode/nodevu", "--yes"]);
+		await rm(join(home.configDir, "config.json"));
+		cloud.cloudflare.secretsLag = "late";
+
+		// Act
+		const result = await setup(["--repos", "cutenode/nodevu", "--yes", "--json"]);
+
+		// Assert
+		expect(result.code).toBe(0);
+		expect(result.json<SetupResult>()).toMatchObject({
+			token: { issued: true },
+			hooks: [expect.objectContaining({ ping: "received" })],
+		});
+	});
+
+	it("should say which secrets are still old when new ones never arrive", async () => {
+		// Arrange
+		await setup(["--repos", "cutenode/nodevu", "--yes"]);
+		await rm(join(home.configDir, "config.json"));
+		cloud.cloudflare.secretsLag = "never";
+
+		// Act
+		const result = await setup(["--repos", "cutenode/nodevu", "--yes", "--timeout", "300ms"]);
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("the hub's secrets didn't take");
+		expect(result.stderr).toContain(
+			"/health still says WEBHOOK_SECRET isn't the one in config.json and ADMIN_TOKEN isn't the one in config.json",
+		);
 	});
 
 	it("should give up on a hub that never answers", async () => {

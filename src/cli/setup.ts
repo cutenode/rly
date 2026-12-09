@@ -2,13 +2,13 @@ import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLogger } from "evlog";
-import { paths, type Health } from "../events/protocol.ts";
+import { paths, type Health, type SecretName } from "../events/protocol.ts";
 import { checkConnection, subscribe } from "./client.ts";
 import type { Context } from "./command.ts";
 import { readConfig, writeConfig, type Config, type Connection } from "./config.ts";
 import { CliError, exitCodes } from "./errors.ts";
 import { ensureHook, hookTarget, pingHook, type HookResult, type HookTarget } from "./github.ts";
-import { fetchHealth, listTokens, putToken, type Admin } from "./hub-api.ts";
+import { fetchHealth, listTokens, putToken, secretProblems, type Admin } from "./hub-api.ts";
 import { chooseAccount, deployHub, notSignedIn, whoami, wranglerVersion } from "./wrangler.ts";
 
 export interface SetupOptions {
@@ -89,12 +89,9 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 	await writeConfig(dirs, saved);
 
 	context.status({ message: `deploying the hub as ${name}`, step: "deploy" });
-	const hub = await deployHub(
-		io,
-		{ name, accountId },
-		{ WEBHOOK_SECRET: secrets.webhookSecret, ADMIN_TOKEN: secrets.adminToken },
-	);
-	const health = await waitForSecrets(context, hub, options.timeoutMs);
+	const hubSecrets = { WEBHOOK_SECRET: secrets.webhookSecret, ADMIN_TOKEN: secrets.adminToken };
+	const hub = await deployHub(io, { name, accountId }, hubSecrets);
+	const health = await waitForSecrets(context, hub, hubSecrets, options.timeoutMs);
 	context.status({ message: `hub ${health.version} is up at ${hub}`, step: "health", hub });
 
 	const admin: Admin = { hub, adminToken: secrets.adminToken };
@@ -218,19 +215,32 @@ async function confirm(context: Context, yes: boolean, question: string): Promis
 	if (!/^y(es)?$/i.test(answer.trim())) throw new CliError("stopped, nothing deployed");
 }
 
-/** Secrets take a moment to reach every Cloudflare location after wrangler sets them. */
-async function waitForSecrets(context: Context, hub: string, timeoutMs: number): Promise<Health> {
+/**
+ * Secrets take a moment to reach every Cloudflare location after wrangler sets them. Until
+ * then a hub that had others, from a config.json that was lost, refuses the new admin token
+ * and the pings signed with the new webhook secret. So this waits for the hub's
+ * fingerprints to match the values just set, not merely for some value to be there.
+ */
+async function waitForSecrets(
+	context: Context,
+	hub: string,
+	secrets: Record<SecretName, string>,
+	timeoutMs: number,
+): Promise<Health> {
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
+		// Past the deadline, this is the last try, and whatever's wrong is the error.
+		const last = Date.now() >= deadline;
 		const health = await fetchHealth(hub, context.io.signal).catch((error: unknown) => {
 			// A brand-new workers.dev name can take a few seconds to resolve.
-			if (Date.now() < deadline) return undefined;
+			if (!last) return undefined;
 			throw error;
 		});
-		if (health?.secrets.WEBHOOK_SECRET && health.secrets.ADMIN_TOKEN) return health;
-		if (Date.now() >= deadline) {
+		const problems = health ? await secretProblems(health, secrets) : [];
+		if (health && problems.length === 0) return health;
+		if (last) {
 			throw new CliError("the hub's secrets didn't take", {
-				why: `${paths.health} still says some aren't set`,
+				why: `After ${timeoutMs / 1000}s, ${paths.health} still says ${problems.join(" and ")}`,
 				fix: "Run `rly setup --yes` again",
 			});
 		}

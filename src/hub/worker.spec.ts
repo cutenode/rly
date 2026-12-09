@@ -12,7 +12,7 @@ import {
 	readBacklog,
 	webhookSecret,
 } from "../../test/hub.ts";
-import { paths } from "../events/protocol.ts";
+import { paths, secretFingerprint } from "../events/protocol.ts";
 import pkg from "../../package.json" with { type: "json" };
 import { hashToken } from "./tokens.ts";
 import worker from "./worker.ts";
@@ -319,7 +319,10 @@ describe("GET /health", () => {
 		expect(JSON.parse(text)).toEqual({
 			service: "rly",
 			version: pkg.version,
-			secrets: { WEBHOOK_SECRET: true, ADMIN_TOKEN: true },
+			secrets: {
+				WEBHOOK_SECRET: await secretFingerprint(webhookSecret),
+				ADMIN_TOKEN: await secretFingerprint(adminToken),
+			},
 		});
 		expect(text).not.toContain(webhookSecret);
 		expect(text).not.toContain(adminToken);
@@ -335,7 +338,7 @@ describe("GET /health", () => {
 
 		// Assert
 		expect(await response.json()).toMatchObject({
-			secrets: { WEBHOOK_SECRET: true, ADMIN_TOKEN: false },
+			secrets: { WEBHOOK_SECRET: expect.stringMatching(/^[\da-f]{64}$/), ADMIN_TOKEN: null },
 		});
 	});
 

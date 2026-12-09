@@ -111,7 +111,7 @@ describe("rly doctor on the owner's machine", () => {
 			{
 				name: "secrets",
 				status: "fail",
-				detail: "WEBHOOK_SECRET and ADMIN_TOKEN not set",
+				detail: "WEBHOOK_SECRET isn't set and ADMIN_TOKEN isn't set",
 				fix: "rly setup --yes",
 				hub,
 			},
@@ -204,6 +204,25 @@ describe("rly doctor on the owner's machine", () => {
 			fix: `gh api --method POST repos/cutenode/nodevu/hooks/${hook.id}/pings`,
 		});
 		expect(report.ok).toBe(true);
+	});
+
+	it("should say when the hub holds other secrets than config.json", async () => {
+		// Arrange
+		const config = await readConfig(dirs);
+		if (!config.owner) throw new Error("no owner");
+		await writeConfig(dirs, { ...config, owner: { ...config.owner, webhookSecret: "another" } });
+
+		// Act
+		const { report } = await doctor();
+
+		// Assert
+		expect(report.checks).toContainEqual({
+			name: "secrets",
+			status: "fail",
+			detail: "WEBHOOK_SECRET isn't the one in config.json",
+			fix: "rly setup --yes",
+			hub,
+		});
 	});
 
 	it("should say how to redeploy a hub that's gone", async () => {

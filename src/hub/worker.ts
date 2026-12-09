@@ -3,7 +3,13 @@ import { createError, parseError, type RequestLogger } from "evlog";
 import { initWorkersLogger, withEvlog } from "evlog/workers";
 import * as v from "valibot";
 import pkg from "../../package.json" with { type: "json" };
-import { paths, repoPatternPattern, tokenNamePattern, type Health } from "../events/protocol.ts";
+import {
+	paths,
+	repoPatternPattern,
+	secretFingerprint,
+	tokenNamePattern,
+	type Health,
+} from "../events/protocol.ts";
 import type { RlyHub } from "./hub.ts";
 import { bearer, sameSecret } from "./tokens.ts";
 
@@ -20,7 +26,7 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 	const url = new URL(request.url);
 	const hub = env.HUB.getByName("hub");
 	try {
-		if (url.pathname === paths.health) return health(request, env);
+		if (url.pathname === paths.health) return await health(request, env);
 		if (url.pathname === paths.webhook) return await receiveWebhook(request, env, hub, log);
 		if (url.pathname === paths.events) return await hub.fetch(request);
 		const seq = payloadPath.exec(url.pathname)?.[1];
@@ -36,12 +42,15 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 	}
 });
 
-function health(request: Request, env: Env): Response {
+async function health(request: Request, env: Env): Promise<Response> {
 	if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
 	const body: Health = {
 		service: "rly",
 		version: pkg.version,
-		secrets: { WEBHOOK_SECRET: Boolean(env.WEBHOOK_SECRET), ADMIN_TOKEN: Boolean(env.ADMIN_TOKEN) },
+		secrets: {
+			WEBHOOK_SECRET: env.WEBHOOK_SECRET ? await secretFingerprint(env.WEBHOOK_SECRET) : null,
+			ADMIN_TOKEN: env.ADMIN_TOKEN ? await secretFingerprint(env.ADMIN_TOKEN) : null,
+		},
 	};
 	return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }

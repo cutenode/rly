@@ -2,8 +2,11 @@ import * as v from "valibot";
 import {
 	healthSchema,
 	paths,
+	secretFingerprint,
+	secretNames,
 	type Health,
 	type IssuedToken,
+	type SecretName,
 	type TokenInfo,
 } from "../events/protocol.ts";
 import { CliError } from "./errors.ts";
@@ -28,6 +31,25 @@ export async function fetchHealth(hub: string, signal?: AbortSignal): Promise<He
 		});
 	}
 	return parsed.output;
+}
+
+/**
+ * What's wrong with the hub's secrets, one line each: unset, or, when `expected` is given,
+ * holding another value. Empty when they're all right.
+ */
+export async function secretProblems(
+	health: Health,
+	expected?: Record<SecretName, string>,
+): Promise<string[]> {
+	const problems: string[] = [];
+	for (const name of secretNames) {
+		const held = health.secrets[name];
+		if (held === null) problems.push(`${name} isn't set`);
+		else if (expected && held !== (await secretFingerprint(expected[name]))) {
+			problems.push(`${name} isn't the one in config.json`);
+		}
+	}
+	return problems;
 }
 
 /** The owner's side of the hub: token management with ADMIN_TOKEN. */

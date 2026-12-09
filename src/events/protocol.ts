@@ -36,14 +36,35 @@ export interface IssuedToken extends TokenScope {
 	token: string;
 }
 
-/** What `GET /health` returns. */
+/** The secrets setup gives the hub. */
+export const secretNames = ["WEBHOOK_SECRET", "ADMIN_TOKEN"] as const;
+
+export type SecretName = (typeof secretNames)[number];
+
+/** What `GET /health` returns: each secret's fingerprint, or null when it isn't set. */
 export const healthSchema = v.object({
 	service: v.literal("rly"),
 	version: v.string(),
-	secrets: v.object({ WEBHOOK_SECRET: v.boolean(), ADMIN_TOKEN: v.boolean() }),
+	secrets: v.object({
+		WEBHOOK_SECRET: v.nullable(v.string()),
+		ADMIN_TOKEN: v.nullable(v.string()),
+	}),
 });
 
 export type Health = v.InferOutput<typeof healthSchema>;
+
+/**
+ * SHA-256 of `rly-secret:` and the secret, in hex, so setup can tell which value a hub
+ * holds without anyone seeing it. The prefix matters: for a secret over 64 bytes, its
+ * plain SHA-256 is the key GitHub's HMAC actually signs with.
+ */
+export async function secretFingerprint(secret: string): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(`rly-secret:${secret}`),
+	);
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 /** Clients send this text frame to check the socket; the hub answers `pong` without waking up. */
 export const ping = "ping";
