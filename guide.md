@@ -35,7 +35,8 @@ Ask for these first, all at once:
 npx @cutenode/rly setup --repos owner/name,owner/* --yes --json
 ```
 
-- `--repos` takes `owner/name` for one repo or `owner/*` for every repo in an org, comma-separated.
+- `--repos` takes `owner/name` for one repo or `owner/*` for every repo in an org, comma-separated. Don't list a repo its org already covers, or its events arrive twice. A repo is only kept once its hook works.
+- `--name` and `--account-id` can't change after the first deploy: setup refuses rather than leave the old hub running.
 - `--account-id <id>` is needed when wrangler can see more than one Cloudflare account. The error lists them.
 - `--name <worker>` picks the Worker name, which is also its URL: `https://<name>.<subdomain>.workers.dev`. Default `rly`.
 - `--timeout` (default 60s) bounds each wait: the hub coming up, its secrets arriving, and each ping.
@@ -55,10 +56,10 @@ Secrets live in `~/.config/rly/config.json` (mode 0600) and in the Worker. Never
 ## Join a hub
 
 ```sh
-npx @cutenode/rly setup --connect https://rly.example.workers.dev --token rly_… --json
+RLY_TOKEN=rly_… npx @cutenode/rly setup --connect https://rly.example.workers.dev --json
 ```
 
-It checks the hub accepts the token, then saves both. A machine can own one hub and read another: after `--connect`, `tail`, `wait` and `mirror` read the joined hub, while `rly tokens` keeps managing the one it deployed.
+It checks the hub accepts the token, then saves both. Pass the token in `RLY_TOKEN` rather than `--token`, which other processes can see. Keep it out of anything you print or commit. A machine can own one hub and read another: after `--connect`, `tail`, `wait` and `mirror` read the joined hub, while `rly tokens` keeps managing the one it deployed.
 
 ## Read events
 

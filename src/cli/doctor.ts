@@ -47,12 +47,13 @@ const askOwner = "Ask the hub's owner to run `rly setup --yes`";
  */
 export async function diagnose(context: Context, timeoutMs: number): Promise<Report> {
 	const checks: Check[] = [];
+	const limit = () => AbortSignal.any([context.io.signal, AbortSignal.timeout(timeoutMs)]);
 	const config = await readConfig(context.dirs);
 	const own = config.owner?.hub;
 	if (config.owner) {
 		checks.push(await checkCloudflare(context, config));
 		if (own) {
-			checks.push(...(await checkHub(own, true)));
+			checks.push(...(await checkHub(own, true, limit())));
 			for (const repo of config.owner.repos) {
 				const hookChecks = await checkHook(context, hookTarget(repo), own);
 				checks.push(...hookChecks.map((check) => ({ ...check, hub: own })));
@@ -81,7 +82,7 @@ export async function diagnose(context: Context, timeoutMs: number): Promise<Rep
 		});
 		return report(checks, { ...(own && { own }) });
 	}
-	if (connection.hub !== own) checks.push(...(await checkHub(connection.hub, false)));
+	if (connection.hub !== own) checks.push(...(await checkHub(connection.hub, false, limit())));
 	checks.push({ ...(await checkToken(context, connection, timeoutMs)), hub: connection.hub });
 	checks.push({ ...(await checkMirror(context, connection)), hub: connection.hub });
 	return report(checks, { ...(own && { own }), reads: connection.hub });
@@ -94,9 +95,9 @@ function report(checks: Check[], hubs: Report["hubs"]): Report {
 }
 
 /** The deploy, then its secrets. Only the owner can fix either. */
-async function checkHub(hub: string, owned: boolean): Promise<Check[]> {
+async function checkHub(hub: string, owned: boolean, signal: AbortSignal): Promise<Check[]> {
 	const checks: Check[] = [];
-	const health = await checkDeploy(hub, owned, checks);
+	const health = await checkDeploy(hub, owned, checks, signal);
 	if (health) checks.push(checkSecrets(health, owned));
 	return checks.map((check) => ({ ...check, hub }));
 }
@@ -122,9 +123,10 @@ async function checkDeploy(
 	hub: string,
 	owned: boolean,
 	checks: Check[],
+	signal: AbortSignal,
 ): Promise<Health | undefined> {
 	try {
-		const health = await fetchHealth(hub);
+		const health = await fetchHealth(hub, signal);
 		const same = health.version === version;
 		checks.push({
 			name: "deploy",

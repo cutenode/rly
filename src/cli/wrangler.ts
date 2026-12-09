@@ -134,6 +134,12 @@ export async function deployHub(
 			accountId: target.accountId,
 			env: { WRANGLER_OUTPUT_FILE_PATH: outputPath },
 		});
+		if (deployed.code !== 0 && /workers\.dev subdomain/i.test(tail(deployed))) {
+			throw new CliError("this Cloudflare account has no workers.dev subdomain yet", {
+				why: tail(deployed),
+				fix: `Pick one at https://dash.cloudflare.com/${target.accountId}/workers/onboarding, then run \`rly setup --yes\` again`,
+			});
+		}
 		if (deployed.code !== 0) throw failed("deploy the hub", deployed);
 		const url = deployedUrl(await readFile(outputPath, "utf8").catch(() => ""));
 		if (url === undefined) {

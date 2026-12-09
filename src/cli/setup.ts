@@ -9,7 +9,7 @@ import { readConfig, writeConfig, type Config, type Connection } from "./config.
 import { CliError, exitCodes } from "./errors.ts";
 import { ensureHook, hookTarget, pingHook, type HookResult, type HookTarget } from "./github.ts";
 import { fetchHealth, listTokens, putToken, type Admin } from "./hub-api.ts";
-import { chooseAccount, deployHub, notSignedIn, whoami } from "./wrangler.ts";
+import { chooseAccount, deployHub, notSignedIn, whoami, wranglerVersion } from "./wrangler.ts";
 
 export interface SetupOptions {
 	repos: string[];
@@ -61,6 +61,15 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 	const who = await whoami(io);
 	if (!who) throw notSignedIn(options.accountId);
 	const accountId = chooseAccount(who, options.accountId ?? owner?.accountId);
+	const moved = name !== owner?.workerName || accountId !== owner.accountId;
+	if (owner?.hub !== undefined && moved) {
+		// A second Worker would leave the first one running, with its hooks and tokens out of reach.
+		throw new CliError(`this machine already runs a hub as "${owner.workerName}" at ${owner.hub}`, {
+			why: "Another --name or --account-id would deploy a second hub and orphan the first",
+			fix: `Drop --name and --account-id to keep that hub. To move, delete the old Worker with \`npx --yes wrangler@${wranglerVersion} delete --name ${owner.workerName}\`, remove "owner" from config.json, then run setup again`,
+			exitCode: exitCodes.usage,
+		});
+	}
 	await confirm(
 		context,
 		options.yes,
@@ -73,7 +82,9 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 		adminToken: owner?.adminToken ?? randomBytes(32).toString("hex"),
 	};
 	const tokenName = owner?.tokenName ?? machineTokenName();
-	const ownerBlock = { ...owner, workerName: name, accountId, ...secrets, repos, tokenName };
+	// Repos join owner.repos only once their hook works, so a typo isn't kept forever.
+	const known = owner?.repos ?? [];
+	const ownerBlock = { ...owner, workerName: name, accountId, ...secrets, repos: known, tokenName };
 	let saved: Config = { ...config, owner: ownerBlock };
 	await writeConfig(dirs, saved);
 
@@ -124,6 +135,11 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 			});
 		}
 	}
+	const kept = repos.filter(
+		(repo) => known.includes(repo) || made.some(({ target }) => target.spec === repo),
+	);
+	saved = { ...saved, owner: { ...ownerBlock, hub, token: token.value, repos: kept } };
+	await writeConfig(dirs, saved);
 	const received = await pingAll(context, { hub, token: token.value }, made, options.timeoutMs);
 	for (const { result } of made) {
 		const ping = received.has(result.id) ? "received" : "missed";
@@ -171,6 +187,16 @@ async function chooseRepos(context: Context, given: string[]): Promise<string[]>
 		given = answer.split(",").map((repo) => repo.trim());
 	}
 	const repos = [...new Set(given.filter(Boolean))];
+	for (const repo of repos) {
+		const org = `${repo.split("/")[0]}/*`;
+		if (repo !== org && repos.includes(org)) {
+			// GitHub sends each event through both hooks, under different delivery ids.
+			context.status({
+				message: `${repo} is already covered by ${org}, so its events will arrive twice`,
+				repo,
+			});
+		}
+	}
 	if (repos.length === 0) {
 		throw new CliError("no repos to set up", {
 			fix: "Pass --repos owner/name or --repos owner/*",

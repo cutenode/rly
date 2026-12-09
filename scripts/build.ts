@@ -3,6 +3,7 @@
 // TypeScript sources or esbuild.
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parse } from "jsonc-parser";
 
 const root = new URL("../", import.meta.url);
@@ -15,7 +16,7 @@ execFileSync("node_modules/.bin/tsc", ["-p", "tsconfig.build.json"], {
 });
 execFileSync(
 	"node_modules/.bin/wrangler",
-	["deploy", "--dry-run", "--outdir", outdir.pathname, "--config", "wrangler.jsonc"],
+	["deploy", "--dry-run", "--outdir", fileURLToPath(outdir), "--config", "wrangler.jsonc"],
 	{
 		cwd: root,
 		stdio: ["ignore", "ignore", "inherit"],

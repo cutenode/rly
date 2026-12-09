@@ -59,6 +59,7 @@ async function adminFetch(admin: Admin, path: string, init: RequestInit = {}): P
 		response = await fetch(admin.hub + paths.tokens + path, {
 			...init,
 			headers: { Authorization: `Bearer ${admin.adminToken}`, "Content-Type": "application/json" },
+			signal: AbortSignal.timeout(30_000),
 		});
 	} catch (error) {
 		throw new CliError(`couldn't reach ${admin.hub}`, {

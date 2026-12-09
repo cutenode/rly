@@ -275,13 +275,13 @@ describe("rly setup", () => {
 
 	it("should keep the secrets it saved when a deploy fails, and reuse them next time", async () => {
 		// Arrange
-		cloud.cloudflare.failDeploy = true;
+		cloud.cloudflare.deployError = "✘ [ERROR] Authentication error [code: 10000]";
 		const failed = await setup(["--repos", "cutenode/nodevu", "--yes"]);
 		const saved = await savedConfig();
-		cloud.cloudflare.failDeploy = false;
+		cloud.cloudflare.deployError = undefined;
 
 		// Act
-		const retried = await setup(["--yes"]);
+		const retried = await setup(["--repos", "cutenode/nodevu", "--yes"]);
 
 		// Assert
 		expect(failed.code).toBe(1);
@@ -324,6 +324,60 @@ describe("rly setup", () => {
 		expect((await setup(["--repos", "*", "--yes"])).code).toBe(2);
 		expect((await setup(["--repos", "cutenode/nodevu", "--yes", "--name", "Not_OK"])).code).toBe(2);
 		expect((await setup(["--yes"])).code).toBe(2);
+	});
+});
+
+describe("rly setup guarding against mistakes", () => {
+	it("should keep a repo only once its hook works", async () => {
+		// Act
+		const typo = await setup(["--repos", "cutenode/nodevu,cutenode/nodevuu", "--yes"]);
+		const rerun = await setup(["--yes", "--json"]);
+
+		// Assert
+		expect(typo.code).toBe(1);
+		expect((await savedConfig()).owner?.repos).toEqual(["cutenode/nodevu"]);
+		expect(rerun.code).toBe(0);
+		expect(rerun.json<SetupResult>().hooks.map((hook) => hook.repo)).toEqual(["cutenode/nodevu"]);
+	});
+
+	it("should refuse a new name or account rather than orphan the hub it runs", async () => {
+		// Arrange
+		cloud.cloudflare.accounts.push({ id: "account-2", name: "work" });
+		await setup(["--repos", "cutenode/nodevu", "--yes", "--account-id", "account-1"]);
+
+		// Act
+		const renamed = await setup(["--yes", "--name", "rly-two"]);
+		const moved = await setup(["--yes", "--account-id", "account-2"]);
+
+		// Assert
+		expect([renamed.code, moved.code]).toEqual([2, 2]);
+		expect(renamed.stderr).toContain('already runs a hub as "rly"');
+		expect(renamed.stderr).toContain("wrangler@4.171.0 delete --name rly");
+		expect(cloud.cloudflare.deploys).toHaveLength(1);
+	});
+
+	it("should warn when an org pattern already covers a repo", async () => {
+		// Arrange
+		cloud.github.addOwner("orgs/cutenode");
+
+		// Act
+		const result = await setup(["--repos", "cutenode/*,cutenode/nodevu", "--yes"]);
+
+		// Assert
+		expect(result.stderr).toContain("cutenode/nodevu is already covered by cutenode/*");
+	});
+
+	it("should point at the onboarding page when the account has no workers.dev subdomain", async () => {
+		// Arrange
+		cloud.cloudflare.deployError =
+			"✘ [ERROR] You need to register a workers.dev subdomain before publishing to workers.dev";
+
+		// Act
+		const result = await setup(["--repos", "cutenode/nodevu", "--yes"]);
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("https://dash.cloudflare.com/account-1/workers/onboarding");
 	});
 });
 
@@ -375,7 +429,7 @@ describe("rly setup when things are slow or broken", () => {
 		cloud.cloudflare.failSecrets = true;
 
 		// Act
-		const noSecrets = await setup(["--yes"]);
+		const noSecrets = await setup(["--repos", "cutenode/nodevu", "--yes"]);
 
 		// Assert
 		expect(noUrl.code).toBe(1);

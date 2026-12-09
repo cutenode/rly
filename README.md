@@ -12,7 +12,7 @@ npx @cutenode/rly setup --repos cutenode/nodevu,cutenode/* --yes
 
 That deploys the hub to your account as a Worker named `rly` (`--name` to change it), sets its `WEBHOOK_SECRET` and `ADMIN_TOKEN`, adds a webhook to each repo (`owner/name`) or org (`owner/*`), pings each one and waits for the ping to come back through the hub. Then it gives this machine a token and saves everything to `~/.config/rly/config.json`, readable only by you. The secrets never leave that file and the Worker.
 
-Run it again whenever you like. It reuses the secrets and token, adds new repos to the ones it already has, and puts back any hook setting that drifted, the secret included. `--repos` is only needed the first time.
+Run it again whenever you like. It reuses the secrets and token, adds new repos to the ones it already has, and puts back any hook setting that drifted, the secret included. `--repos` is only needed the first time. A repo whose hook can't be made isn't kept, and setup refuses a new `--name` or `--account-id`, which would leave the old hub running.
 
 | Flag | What it does |
 | --- | --- |
@@ -42,7 +42,7 @@ Adding a name that exists replaces its token.
 ## Join someone else's hub
 
 ```sh
-npx @cutenode/rly setup --connect https://rly.example.workers.dev --token rly_…
+RLY_TOKEN=rly_… npx @cutenode/rly setup --connect https://rly.example.workers.dev
 ```
 
 It checks the hub says hello to that token, then saves both to config.json. On a machine that also owns a hub, `tail`, `wait` and `mirror` read the joined hub from then on, while `rly tokens` and `rly setup` keep using the hub you deployed, which config.json keeps under `owner.hub`. The admin token only ever goes to that one. `rly doctor` checks both and says which is which.

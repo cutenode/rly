@@ -45,7 +45,7 @@ describe("rly tokens add", () => {
 		const token = result.stdout.trim();
 		expect(token).toMatch(/^rly_[\da-f]{64}$/);
 		expect(result.stderr).toContain("won't be shown again");
-		expect(result.stderr).toContain(`rly setup --connect ${hub} --token <token>`);
+		expect(result.stderr).toContain(`RLY_TOKEN=<token> rly setup --connect ${hub}`);
 		expect(result.stderr).not.toContain(token);
 		expect(await works(token)).toBe(true);
 	});

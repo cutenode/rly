@@ -25,8 +25,8 @@ export interface FakeCloudflare {
 	hub: RealHub | undefined;
 	secrets: Record<string, string>;
 	deploys: { name: string; accountId?: string; config: Record<string, unknown> }[];
-	/** Makes `wrangler deploy` fail. */
-	failDeploy: boolean;
+	/** Makes `wrangler deploy` fail with this on stderr. */
+	deployError: string | undefined;
 	/** Makes `wrangler secret bulk` fail. */
 	failSecrets: boolean;
 	/** The hub answers only a moment after deploy returns, like a new workers.dev name. */
@@ -97,7 +97,7 @@ export function fakeCloud(): FakeCloud {
 		hub: undefined,
 		secrets: {},
 		deploys: [],
-		failDeploy: false,
+		deployError: undefined,
 		failSecrets: false,
 		slowStart: false,
 		secretsLag: "none",
@@ -173,8 +173,8 @@ export function fakeCloud(): FakeCloud {
 		const configPath = args[args.indexOf("--config") + 1] ?? "";
 		const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
 		if (args[0] === "deploy") {
-			if (cloudflare.failDeploy)
-				return { code: 1, stdout: "", stderr: "✘ [ERROR] Authentication error [code: 10000]" };
+			if (cloudflare.deployError !== undefined)
+				return { code: 1, stdout: "", stderr: cloudflare.deployError };
 			await readFile(String(config.main));
 			cloudflare.deploys.push({
 				name: String(config.name),

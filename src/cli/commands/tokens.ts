@@ -45,7 +45,7 @@ const add = defineCommand<{ repos: string[] }>({
 		const replaced = (await listTokens(admin)).some((token) => token.name === name);
 		const issued = await putToken(admin, name, flags.repos);
 		context.status({
-			message: `${replaced ? "replaced" : "made"} ${name}'s token for ${issued.repos.join(", ")}. It won't be shown again. They join with: rly setup --connect ${admin.hub} --token <token>`,
+			message: `${replaced ? "replaced" : "made"} ${name}'s token for ${issued.repos.join(", ")}. It won't be shown again. They join with: RLY_TOKEN=<token> rly setup --connect ${admin.hub}`,
 			replaced,
 		});
 		context.output(issued, `${issued.token}\n`);
