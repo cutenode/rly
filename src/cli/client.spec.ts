@@ -1,7 +1,7 @@
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as fc from "fast-check";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { goodToken, startFakeHub, type FakeHub } from "../../test/fake-hub.ts";
 import { subscribe, type Item, type Ready } from "./client.ts";
 import { CliError } from "./errors.ts";
@@ -15,6 +15,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	vi.useRealTimers();
 	stop.abort();
 	await hub.close();
 });
@@ -190,11 +191,16 @@ describe("subscribe", () => {
 
 	it("should keep a socket whose pings are answered", async () => {
 		// Arrange
+		// Only the heartbeat's clock is fake, so a tick comes only once the last pong was read.
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 		const items = stream({ heartbeatMs: 10 });
 		await items.next();
 
 		// Act
-		await sleep(80);
+		for (let pongs = 1; pongs <= 3; pongs += 1) {
+			vi.advanceTimersByTime(10);
+			await until(() => hub.pongsRead === pongs);
+		}
 		hub.push();
 		const live = await items.next();
 
