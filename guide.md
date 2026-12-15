@@ -2,12 +2,12 @@
 
 rly delivers GitHub webhooks to agents on a machine. The person you're helping deploys a small hub (one Cloudflare Worker with a Durable Object) to their own Cloudflare account, points their repos' webhooks at it, and every agent on the machine reads events from one local connection instead of polling GitHub.
 
-Every command takes `--json`. Results go to stdout. Progress and errors go to stderr, and with `--json` an error looks like `{"error": "...", "why": "...", "fix": "..."}`. When a command fails, run what `fix` says before trying anything else.
+Every command takes `--json`. Events and results go to stdout. Status and errors go to stderr, and with `--json` an error looks like `{"error": "...", "why": "...", "fix": "..."}`. When a command fails, run what `fix` says before trying anything else.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | done, or `wait` found a match |
-| 1 | error: read `fix` |
+| 1 | error, or doctor found a problem. `fix` says what to do |
 | 2 | bad flags or arguments |
 | 124 | `wait` timed out |
 
@@ -26,8 +26,8 @@ Ask for these first, all at once:
 1. A Cloudflare account. The free plan is enough.
 2. Cloudflare sign-in, one of:
    - `npx --yes wrangler@4.171.0 login`, approved once in their browser, or
-   - an API token in `CLOUDFLARE_API_TOKEN`. Running `rly setup` without sign-in prints a link to Cloudflare's token form with the scopes filled in: Account > Workers Scripts > Edit, and Account > Account Settings > Read.
-3. `gh` signed in as an admin of every repo (`gh auth status`). For org-wide hooks (`owner/*`) they must be an org admin and add a scope: `gh auth refresh -h github.com -s admin:org_hook`.
+   - an API token in `CLOUDFLARE_API_TOKEN`. Without either, `rly setup` prints a link to Cloudflare's token form with the permissions filled in: Account > Workers Scripts > Edit, and Account > Account Settings > Read.
+3. `gh` signed in as an admin of every repo (`gh auth status`). For org-wide webhooks (`owner/*`) they must be an org admin and add a scope: `gh auth refresh -h github.com -s admin:org_hook`.
 
 ### Run it
 
@@ -35,21 +35,21 @@ Ask for these first, all at once:
 npx @cutenode/rly setup --repos owner/name,owner/* --yes --json
 ```
 
-- `--repos` takes `owner/name` for one repo or `owner/*` for every repo in an org, comma-separated. Don't list a repo its org already covers, or its events arrive twice. A repo is only kept once its hook works.
-- `--name` and `--account-id` can't change after the first deploy: setup refuses rather than leave the old hub running.
+- `--repos` takes `owner/name` for one repo or `owner/*` for every repo in an org, comma-separated. Don't list a repo its org already covers, or its events arrive twice. A repo is only kept once its webhook works.
 - `--account-id <id>` is needed when wrangler can see more than one Cloudflare account. The error lists them.
 - `--name <worker>` picks the Worker name, which is also its URL: `https://<name>.<subdomain>.workers.dev`. Default `rly`.
-- `--timeout` (default 60s) bounds each wait: the hub coming up, its secrets arriving, and each ping.
+- `--name` and `--account-id` can't change after the first deploy: setup refuses rather than leave the old hub running.
+- `--timeout` (default 60s) caps each wait: for the hub, for its secrets and for the pings.
 
-It deploys the hub, sets its secrets, issues a token for this machine, creates or fixes a webhook on each repo, pings each hook, and waits for the ping to arrive through the hub. The `--json` result looks like:
+It deploys the hub, sets its secrets, creates a token for this machine, creates or fixes a webhook on each repo, pings each webhook, and waits for the ping to arrive through the hub. The `--json` result looks like:
 
 ```json
 {"hub":"https://rly.example.workers.dev","reads":"https://rly.example.workers.dev","worker":"rly","accountId":"…","version":"0.1.0","token":{"name":"laptop","issued":true},"hooks":[{"repo":"owner/name","id":123,"status":"created","drift":[],"removed":0,"ping":"received"}],"config":"/Users/…/.config/rly/config.json"}
 ```
 
-A hook with `"status": "failed"` carries `error` and `fix`. A hook with `"ping": "missed"` means GitHub couldn't reach the hub: run `rly doctor`.
+A webhook with `"status": "failed"` carries `error` and `fix`. A webhook with `"ping": "missed"` means GitHub couldn't reach the hub: run `rly doctor`.
 
-Setup is safe to rerun at any time. It reuses the secrets and the token, keeps the repos it had and adds new ones, and puts back any hook setting that drifted, the secret included. Rerun it after anything changes.
+Setup is safe to rerun at any time. It reuses the secrets and the token, keeps the repos it had and adds new ones, and resets any webhook setting that changed, the secret included. Rerun it after anything changes.
 
 Secrets live in `~/.config/rly/config.json` (mode 0600) and in the Worker. Never print, copy or commit that file.
 
@@ -77,7 +77,7 @@ Start one mirror per machine and leave it running. It holds the only connection 
 
 In Claude Code, run it with the Monitor tool so it survives the conversation's turns: `rly mirror`. Elsewhere, run it in the background: `nohup rly mirror >/dev/null 2>&1 &`. Only one can run. A second one exits 1, which is fine.
 
-Its files, for `tail -F` on just one:
+Its files. `tail -F` works on any one of them:
 
 ```
 events/all.jsonl
@@ -115,36 +115,36 @@ curl -s -H "Authorization: Bearer $(jq -r .token ~/.config/rly/config.json)" htt
 
 ## Tokens
 
-Only on the machine that ran `rly setup`. Give each person or machine their own token:
+Run these on the machine that ran `rly setup`. Give each person or machine its own token:
 
 ```sh
 rly tokens add v10101a --repos owner/*      # prints the token once, on stdout alone
-rly tokens ls --json                        # names, repos, last use. Never token values
+rly tokens ls --json                        # names, repos, last used. Never token values
 rly tokens rm v10101a                       # revokes it and closes its connections
 ```
 
-Adding a name that exists replaces its token. Send the token to its owner privately, with the join command that `tokens add` prints on stderr.
+Adding a name that exists replaces its token. Send the token privately to the person it's for, with the join command `tokens add` prints on stderr.
 
 ## Troubleshooting
 
 Run `rly doctor --json` first. It returns:
 
 ```json
-{"ok":false,"hubs":{"own":"https://…","reads":"https://…"},"checks":[{"name":"secrets","status":"fail","detail":"ADMIN_TOKEN isn't set","fix":"rly setup --yes","hub":"https://…"}]}
+{"ok":false,"hubs":{"own":"https://…","reads":"https://…"},"checks":[{"name":"secrets","status":"fail","detail":"ADMIN_TOKEN isn't set","fix":"Run `rly setup --yes`","hub":"https://…"}]}
 ```
 
-`ok` is false when any check failed. Warnings don't count. Each check's `fix` is a command to run, or what to ask for.
+`ok` is false when any check failed. Warnings don't count. Each check's `fix` says what to run, or what to ask for.
 
 | Check | What it means when it fails |
 | --- | --- |
 | `cloudflare` | wrangler isn't signed in. The person signs in, or sets `CLOUDFLARE_API_TOKEN` |
 | `config` | no hub or token saved. Run setup, or `setup --connect` |
-| `deploy` | the hub doesn't answer at its URL. The owner reruns `rly setup --yes` |
-| `secrets` | the Worker lacks `WEBHOOK_SECRET` or `ADMIN_TOKEN`, or, on the owner's machine, holds others than config.json. The owner reruns `rly setup --yes` |
-| `token` | the hub refused the token, or nothing answered. Get a new token from the owner |
-| `hook` | a repo's webhook is missing or drifted: `rly setup --repos <repo> --yes`. When gh isn't signed in, `gh auth login` first |
+| `deploy` | the hub doesn't answer at its URL. The hub's owner reruns `rly setup --yes` |
+| `secrets` | a secret is missing from the hub, or differs from config.json (only checked on the owner's machine). The hub's owner reruns `rly setup --yes` |
+| `token` | the hub refused the token, or nothing answered. Get a new token from the hub's owner |
+| `hook` | a repo's webhook is missing or its settings changed: `rly setup --repos <repo> --yes`. When gh isn't signed in, `gh auth login` first |
 | `delivery` | GitHub's last delivery failed. 401 means the secrets differ: `rly setup --yes`. No deliveries yet: ping it with the command given |
-| `mirror` | a warning: no mirror runs, so each `tail` and `wait` connects on its own |
+| `mirror` | a warning: no mirror is running, so each `tail` and `wait` connects on its own |
 
 Other things to know:
 
