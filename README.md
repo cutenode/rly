@@ -59,7 +59,7 @@ It needs a hub URL and a token, from `--hub` and `--token`, `RLY_HUB` and `RLY_T
 { "hub": "https://rly.example.workers.dev", "token": "rly_…" }
 ```
 
-Run one `rly mirror` per machine. It holds the only connection to the hub and writes every event to files under `~/.local/state/rly/events/`. `rly tail` and `rly wait` read those files while a mirror runs and connect to the hub themselves when none does, so every agent on the machine shares one connection.
+Run one `rly mirror` per machine. It holds the only connection to the hub and writes every event to files under `~/.local/state/rly/events/`, readable only by you. `rly tail` and `rly wait` read those files while a mirror runs and connect to the hub themselves when none does, so every agent on the machine shares one connection.
 
 | Command | What it does |
 | --- | --- |
