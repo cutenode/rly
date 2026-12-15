@@ -25,7 +25,7 @@ describe("deployHub", () => {
 		);
 
 		// Assert
-		await expect(deploying).rejects.toThrow("this copy of rly has no hub bundle");
+		await expect(deploying).rejects.toThrow("this install of rly is missing the hub");
 		expect(cloud.calls).toEqual([]);
 	});
 });

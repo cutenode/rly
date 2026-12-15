@@ -4,7 +4,7 @@ import { createLogger } from "evlog";
 import { WebSocket } from "ws";
 import { closeCodes, parseFrame, paths, ping, pong, type HubFrame } from "../events/protocol.ts";
 import type { EventSummary } from "../events/summary.ts";
-import type { Connection } from "./config.ts";
+import { checkHubFix, joinCommand, type Connection } from "./config.ts";
 import { CliError } from "./errors.ts";
 
 export interface SubscribeOptions extends Connection {
@@ -185,19 +185,14 @@ function connectOnce(
 export class TokenRefused extends CliError {}
 
 function fatalError(closed: Raw & { type: "closed" }, hub: string): CliError | undefined {
-	if (closed.status === 401) {
+	const revoked = closed.code === closeCodes.tokenRevoked;
+	if (closed.status === 401 || revoked) {
 		return new TokenRefused("the hub refused this token", {
-			fix: "Ask the hub's owner for a new token, then pass it with --token or RLY_TOKEN",
+			...(revoked && { why: "It was revoked" }),
+			fix: `Ask the hub's owner for a new token, then run \`${joinCommand(hub)}\``,
 		});
 	}
-	if (closed.status === 404) {
-		return new CliError(`no rly hub at ${hub}`, {
-			fix: "Check --hub, RLY_HUB or the hub in config.json",
-		});
-	}
-	if (closed.code === closeCodes.tokenRevoked) {
-		return new TokenRefused("this token was revoked", { fix: "Ask the hub's owner for a new one" });
-	}
+	if (closed.status === 404) return new CliError(`no rly hub at ${hub}`, { fix: checkHubFix });
 	return undefined;
 }
 
@@ -218,7 +213,5 @@ export async function checkConnection(
 	for await (const item of subscribe({ ...connection, signal: stop })) {
 		if (item.type === "ready") return item;
 	}
-	throw new CliError(`couldn't reach the hub at ${connection.hub}`, {
-		fix: "Check the URL, then run `rly doctor`",
-	});
+	throw new CliError(`couldn't reach ${connection.hub}`, { fix: checkHubFix });
 }

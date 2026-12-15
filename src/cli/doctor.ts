@@ -2,7 +2,7 @@ import { createLogger } from "evlog";
 import { paths, type Health, type SecretName } from "../events/protocol.ts";
 import { checkConnection } from "./client.ts";
 import type { Context } from "./command.ts";
-import { readConfig, resolveConnection, type Config, type Connection } from "./config.ts";
+import { joinFix, readConfig, resolveConnection, type Config, type Connection } from "./config.ts";
 import { CliError } from "./errors.ts";
 import { findHooks, hookDrift, hookTarget, lastDelivery, type HookTarget } from "./github.ts";
 import { fetchHealth, secretProblems } from "./hub-api.ts";
@@ -38,7 +38,7 @@ export interface Report {
 	checks: Check[];
 }
 
-const redeploy = "rly setup --yes";
+const redeploy = "Run `rly setup --yes`";
 const askOwner = "Ask the hub's owner to run `rly setup --yes`";
 
 /**
@@ -80,9 +80,7 @@ export async function diagnose(context: Context, timeoutMs: number): Promise<Rep
 			name: "config",
 			status: "fail",
 			detail: (error as CliError).message,
-			fix: config.owner
-				? redeploy
-				: "rly setup --connect <hub url> --token <token>, with a token from the hub's owner",
+			fix: config.owner ? redeploy : joinFix,
 		});
 		return report(checks, { ...(own && { own }) });
 	}
@@ -147,7 +145,7 @@ async function checkDeploy(
 			status: same ? "ok" : "warn",
 			detail: same
 				? `rly ${health.version} at ${hub}`
-				: `the hub runs rly ${health.version}, this is rly ${version}`,
+				: `the hub runs rly ${health.version}, this CLI is rly ${version}`,
 			...(!same && { fix: owned ? redeploy : askOwner }),
 		});
 		return health;
@@ -169,7 +167,7 @@ async function checkSecrets(
 ): Promise<Check> {
 	const problems = await secretProblems(health, expected);
 	if (problems.length === 0) {
-		const detail = `WEBHOOK_SECRET and ADMIN_TOKEN are set${expected ? " to config.json's" : ""}`;
+		const detail = `WEBHOOK_SECRET and ADMIN_TOKEN are set${expected ? " and match config.json" : ""}`;
 		return { name: "secrets", status: "ok", detail };
 	}
 	return {
@@ -187,7 +185,7 @@ async function checkToken(
 ): Promise<Check> {
 	try {
 		const ready = await checkConnection(connection, context.io.signal, timeoutMs);
-		return { name: "token", status: "ok", detail: `connected, newest event ${ready.seq}` };
+		return { name: "token", status: "ok", detail: `connected, newest event #${ready.seq}` };
 	} catch (error) {
 		const { message, fix } = error as CliError;
 		return { name: "token", status: "fail", detail: message, ...(fix && { fix }) };
@@ -196,7 +194,7 @@ async function checkToken(
 
 async function checkHook(context: Context, target: HookTarget, hub: string): Promise<Check[]> {
 	const repo = target.spec;
-	const fixHook = `rly setup --repos ${repo} --yes`;
+	const fixHook = `Run \`rly setup --repos ${repo} --yes\``;
 	try {
 		const [hook] = await findHooks(context.io, target, hub + paths.webhook);
 		if (!hook) {
@@ -205,7 +203,7 @@ async function checkHook(context: Context, target: HookTarget, hub: string): Pro
 					name: "hook",
 					repo,
 					status: "fail",
-					detail: `no hook to ${hub}${paths.webhook}`,
+					detail: `no webhook points at ${hub}${paths.webhook}`,
 					fix: fixHook,
 				},
 			];
@@ -213,12 +211,12 @@ async function checkHook(context: Context, target: HookTarget, hub: string): Pro
 		const drift = hookDrift(hook);
 		const hookCheck: Check =
 			drift.length === 0
-				? { name: "hook", repo, status: "ok", detail: `hook ${hook.id}` }
+				? { name: "hook", repo, status: "ok", detail: `webhook ${hook.id}` }
 				: {
 						name: "hook",
 						repo,
 						status: "fail",
-						detail: `hook ${hook.id} drifted: ${drift.join(", ")}`,
+						detail: `webhook ${hook.id} settings changed: ${drift.join(", ")}`,
 						fix: fixHook,
 					};
 		return [hookCheck, await checkDelivery(context, target, hook.id)];
@@ -233,7 +231,13 @@ async function checkDelivery(context: Context, target: HookTarget, id: number): 
 	const ping = `gh api --method POST ${target.path}/${id}/pings`;
 	const delivery = await lastDelivery(context.io, target, id);
 	if (!delivery)
-		return { name: "delivery", repo, status: "warn", detail: "no deliveries yet", fix: ping };
+		return {
+			name: "delivery",
+			repo,
+			status: "warn",
+			detail: "no deliveries yet",
+			fix: `Run \`${ping}\``,
+		};
 	const what = `${delivery.event} at ${delivery.delivered_at}`;
 	if (delivery.status_code >= 200 && delivery.status_code < 300) {
 		return { name: "delivery", repo, status: "ok", detail: `${delivery.status_code} for ${what}` };
@@ -245,7 +249,7 @@ async function checkDelivery(context: Context, target: HookTarget, id: number): 
 		repo,
 		status: "fail",
 		detail: `${delivery.status_code || "no response"} for ${what}`,
-		fix: secretTrouble ? redeploy : `Check the deploy above, then ${ping}`,
+		fix: secretTrouble ? redeploy : `Fix the deploy check first, then run \`${ping}\``,
 	};
 }
 
@@ -255,12 +259,12 @@ async function checkMirror(context: Context, connection: Connection): Promise<Ch
 		return {
 			name: "mirror",
 			status: "ok",
-			detail: `running, at event ${mirror.seq ?? "none yet"}`,
+			detail: mirror.seq === undefined ? "running, no events yet" : `running, at #${mirror.seq}`,
 		};
 	return {
 		name: "mirror",
 		status: "warn",
 		detail: "no mirror running, so tail and wait each connect on their own",
-		fix: "rly mirror, kept running in the background",
+		fix: "Run `rly mirror` and leave it running",
 	};
 }

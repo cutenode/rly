@@ -23,7 +23,7 @@ export const tokenScopes = [
 	{ key: "account_settings", type: "read", name: "Account > Account Settings > Read" },
 ] as const;
 
-/** Cloudflare's token form with the scopes above filled in. */
+/** Cloudflare's token form with the permissions above filled in. */
 export function tokenCreationUrl(accountId?: string): string {
 	const url = new URL("https://dash.cloudflare.com/profile/api-tokens");
 	url.searchParams.set(
@@ -38,7 +38,6 @@ export function tokenCreationUrl(accountId?: string): string {
 
 export function notSignedIn(accountId?: string): CliError {
 	return new CliError("wrangler isn't signed in to Cloudflare", {
-		why: "Deploying the hub needs a Cloudflare account",
 		fix: `Run \`${wranglerCommand} login\` and approve it in the browser, or create a token at ${tokenCreationUrl(accountId)} and set CLOUDFLARE_API_TOKEN`,
 	});
 }
@@ -81,10 +80,10 @@ export function chooseAccount(who: Whoami, wanted: string | undefined): string {
 	}
 	const [only, ...others] = who.accounts;
 	if (only && others.length === 0) return only.id;
-	throw new CliError("pick a Cloudflare account", {
+	throw new CliError("no Cloudflare account chosen", {
 		why:
 			who.accounts.length === 0
-				? "wrangler's credentials list no accounts"
+				? `This API token can't list accounts. It needs ${tokenScopes[1].name}`
 				: `wrangler sees ${describeAccounts(who.accounts)}`,
 		fix: "Pass --account-id <id>",
 	});
@@ -95,7 +94,7 @@ function describeAccounts(accounts: Account[]): string {
 }
 
 export interface Deploy {
-	/** The Worker's name, which becomes its workers.dev subdomain. */
+	/** The Worker's name, the first part of its URL. */
 	name: string;
 	accountId: string;
 }
@@ -117,7 +116,7 @@ export async function deployHub(
 			unknown
 		>;
 	} catch {
-		throw new CliError("this copy of rly has no hub bundle", {
+		throw new CliError("this install of rly is missing the hub", {
 			fix: "Reinstall @cutenode/rly. In a checkout, run `pnpm build` first",
 		});
 	}
@@ -185,7 +184,7 @@ function deployedUrl(ndjson: string): string | undefined {
 function failed(what: string, result: ProcResult): CliError {
 	return new CliError(`wrangler couldn't ${what}`, {
 		why: tail(result),
-		fix: `Fix what wrangler says above, then run \`rly setup --yes\` again`,
+		fix: "Fix wrangler's error, then run `rly setup --yes` again",
 	});
 }
 

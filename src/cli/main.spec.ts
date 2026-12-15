@@ -297,7 +297,7 @@ describe("rly mirror", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("lost the mirror lock");
+		expect(result.stderr).toContain("another mirror took over");
 	});
 
 	it("should keep writing when tidying fails", async () => {
@@ -431,7 +431,7 @@ describe("errors", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("rly: no hub configured\nfix: Pass --hub and --token");
+		expect(result.stderr).toContain("rly: no hub configured\nfix: Run `rly setup`");
 	});
 
 	it("should print errors as JSON with --json", async () => {
@@ -441,7 +441,7 @@ describe("errors", () => {
 		// Assert
 		expect(JSON.parse(result.stderr)).toEqual({
 			error: "the hub refused this token",
-			fix: expect.stringContaining("--token"),
+			fix: expect.stringContaining("RLY_TOKEN=<token> rly setup --connect"),
 		});
 	});
 

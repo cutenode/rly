@@ -12,8 +12,8 @@ export default defineCommand<{ timeout: string }>({
 	async run(context, flags) {
 		const report = await diagnose(context, parseDuration(flags.timeout));
 		const hubs = [
-			report.hubs.own && `hub you own: ${report.hubs.own}\n`,
-			report.hubs.reads && `hub this machine reads: ${report.hubs.reads}\n`,
+			report.hubs.own && `your hub: ${report.hubs.own}\n`,
+			report.hubs.reads && `reading from: ${report.hubs.reads}\n`,
 		];
 		context.output(report, [...hubs, ...report.checks.map(describe)].filter(Boolean).join(""));
 		return report.ok ? exitCodes.ok : exitCodes.error;

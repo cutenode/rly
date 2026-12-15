@@ -238,7 +238,7 @@ describe("rly setup", () => {
 			{
 				repo: "bnb/*",
 				status: "failed",
-				error: expect.stringContaining("orgs/bnb/hooks"),
+				error: "GitHub refused access to the bnb org's webhooks",
 				fix: expect.stringContaining("admin:org_hook"),
 			},
 		]);
@@ -253,7 +253,7 @@ describe("rly setup", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stdout).toContain("ping missed\n  fix: rly doctor");
+		expect(result.stdout).toContain("ping missed\n  fix: Run `rly doctor`");
 	});
 
 	it("should print the token link with the right scopes when Cloudflare isn't signed in", async () => {
@@ -332,7 +332,7 @@ describe("rly setup", () => {
 		expect(unattended.code).toBe(2);
 		expect(unattended.stderr).toContain("--yes");
 		expect(questions).toEqual([
-			"Repos for the hub (owner/name or owner/*, comma-separated): ",
+			"Repos to add webhooks to (owner/name or owner/*, comma-separated): ",
 			'Deploy the hub as "rly" and add webhooks to cutenode/nodevu? [y/N] ',
 		]);
 		expect(declined.code).toBe(1);
@@ -361,7 +361,7 @@ describe("rly setup guarding against mistakes", () => {
 		expect(rerun.json<SetupResult>().hooks.map((hook) => hook.repo)).toEqual(["cutenode/nodevu"]);
 	});
 
-	it("should refuse a new name or account rather than orphan the hub it runs", async () => {
+	it("should refuse a new name or account rather than leave the hub it owns running", async () => {
 		// Arrange
 		cloud.cloudflare.accounts.push({ id: "account-2", name: "work" });
 		await setup(["--repos", "cutenode/nodevu", "--yes", "--account-id", "account-1"]);
@@ -372,7 +372,7 @@ describe("rly setup guarding against mistakes", () => {
 
 		// Assert
 		expect([renamed.code, moved.code]).toEqual([2, 2]);
-		expect(renamed.stderr).toContain('already runs a hub as "rly"');
+		expect(renamed.stderr).toContain('already owns the hub "rly"');
 		expect(renamed.stderr).toContain("wrangler@4.171.0 delete --name rly");
 		expect(cloud.cloudflare.deploys).toHaveLength(1);
 	});
@@ -427,7 +427,7 @@ describe("rly setup when things are slow or broken", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("the hub's secrets didn't take");
+		expect(result.stderr).toContain("the hub's secrets haven't updated");
 	});
 
 	it("should wait for new secrets to replace a lost config's before using them", async () => {
@@ -458,9 +458,9 @@ describe("rly setup when things are slow or broken", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("the hub's secrets didn't take");
+		expect(result.stderr).toContain("the hub's secrets haven't updated");
 		expect(result.stderr).toContain(
-			"/health still says WEBHOOK_SECRET isn't the one in config.json and ADMIN_TOKEN isn't the one in config.json",
+			"/health still says WEBHOOK_SECRET differs from config.json and ADMIN_TOKEN differs from config.json",
 		);
 	});
 
@@ -517,7 +517,9 @@ describe("rly setup when things are slow or broken", () => {
 		const given = await setup(["--repos", "cutenode/nodevu", "--yes", "--account-id", "account-9"]);
 
 		// Assert
-		expect(unsure.stderr).toContain("list no accounts");
+		expect(unsure.stderr).toContain(
+			"can't list accounts. It needs Account > Account Settings > Read",
+		);
 		expect(given.code).toBe(0);
 	});
 
@@ -647,7 +649,9 @@ describe("rly setup when things are slow or broken", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("couldn't ping");
+		expect(result.stderr).toContain(
+			"cutenode/nodevu: couldn't ping: GitHub refused access to cutenode/nodevu's webhooks\n",
+		);
 		expect(Date.now() - started).toBeLessThan(5000);
 	});
 });
@@ -805,7 +809,7 @@ describe("rly setup --connect", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("couldn't reach the hub at http://127.0.0.1:9");
+		expect(result.stderr).toContain("couldn't reach http://127.0.0.1:9");
 	});
 
 	it("should need a token", async () => {

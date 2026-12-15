@@ -3,6 +3,7 @@ import { createLogger } from "evlog";
 import { subscribe } from "../client.ts";
 import { defineCommand } from "../command.ts";
 import { CliError, exitCodes } from "../errors.ts";
+import { formatLine } from "../format.ts";
 import { resumedLine } from "../lines.ts";
 import { appendLine, resumedTargets, targets, tidy } from "../mirror.ts";
 import { hashToken, lockMirror, readMirrorState, writeMirrorState } from "../state.ts";
@@ -25,6 +26,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 		const { dirs, io } = context;
 		if (flags.since !== undefined && !/^\d+$/.test(flags.since)) {
 			throw new CliError(`--since takes a seq, not "${flags.since}"`, {
+				fix: "Use an event's seq, like 412, or 0 for everything the hub has",
 				exitCode: exitCodes.usage,
 			});
 		}
@@ -82,7 +84,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 				const resumed = resumedLine({ ...item, resumedFrom: item.resumedFrom });
 				await appendLine(dir, await resumedTargets(dir, resumed), resumed);
 				context.status({
-					message: `resumed from #${item.resumedFrom}, replayed ${item.replayed}`,
+					message: formatLine(resumed),
 					...resumed,
 				});
 			}
@@ -91,9 +93,9 @@ export default defineCommand<{ dir?: string; since?: string }>({
 			await release().catch(() => undefined);
 		}
 		if (lost.signal.aborted && !io.signal.aborted) {
-			throw new CliError("lost the mirror lock", {
-				why: "Another mirror took it, usually after this one was stopped for longer than 10s",
-				fix: "Run rly mirror again if no other mirror is running",
+			throw new CliError("another mirror took over", {
+				why: "This one was paused for over 10s, often because the machine slept",
+				fix: "Run `rly mirror` again if no other mirror is running",
 			});
 		}
 		return exitCodes.ok;

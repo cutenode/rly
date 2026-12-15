@@ -9,6 +9,7 @@ import {
 	type SecretName,
 	type TokenInfo,
 } from "../events/protocol.ts";
+import { checkHubFix } from "./config.ts";
 import { CliError } from "./errors.ts";
 
 /** The hub's health route. Throws when nothing answers or what answers isn't a hub. */
@@ -20,14 +21,14 @@ export async function fetchHealth(hub: string, signal?: AbortSignal): Promise<He
 		throw new CliError(`couldn't reach ${hub}`, {
 			// fetch only rejects with a TypeError or an AbortError.
 			why: (error as Error).message,
-			fix: "Check the hub URL. The owner can redeploy it with `rly setup --yes`",
+			fix: checkHubFix,
 		});
 	}
 	const parsed = v.safeParse(healthSchema, await response.json().catch(() => undefined));
 	if (!response.ok || !parsed.success) {
 		throw new CliError(`no rly hub at ${hub}`, {
 			why: `${paths.health} answered ${response.status}`,
-			fix: "Check the hub URL. The owner can redeploy it with `rly setup --yes`",
+			fix: checkHubFix,
 		});
 	}
 	return parsed.output;
@@ -46,7 +47,7 @@ export async function secretProblems(
 		const held = health.secrets[name];
 		if (held === null) problems.push(`${name} isn't set`);
 		else if (expected && held !== (await secretFingerprint(expected[name]))) {
-			problems.push(`${name} isn't the one in config.json`);
+			problems.push(`${name} differs from config.json`);
 		}
 	}
 	return problems;
@@ -95,7 +96,7 @@ async function adminFetch(admin: Admin, path: string, init: RequestInit = {}): P
 		throw new CliError(`couldn't reach ${admin.hub}`, {
 			// fetch only rejects with a TypeError or an AbortError.
 			why: (error as Error).message,
-			fix: "Run `rly doctor` to see what's wrong",
+			fix: "Run `rly doctor`",
 		});
 	}
 	if (response.ok) return response;
@@ -104,11 +105,15 @@ async function adminFetch(admin: Admin, path: string, init: RequestInit = {}): P
 		why?: string;
 		fix?: string;
 	};
-	throw new CliError(body.error ?? `the hub answered ${response.status}`, {
+	const message = body.error ?? `the hub answered ${response.status}`;
+	if (response.status === 401) {
+		throw new CliError(message, {
+			why: "The admin token in config.json doesn't match the hub's",
+			fix: "Run `rly setup --yes`",
+		});
+	}
+	throw new CliError(message, {
 		...(body.why && { why: body.why }),
-		fix:
-			response.status === 401
-				? "This config's admin token doesn't match the hub's. Run `rly setup --yes` to set it again"
-				: (body.fix ?? "Run `rly doctor` to see what's wrong"),
+		fix: body.fix ?? "Run `rly doctor`",
 	});
 }

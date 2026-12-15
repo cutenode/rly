@@ -44,8 +44,8 @@ describe("rly tokens add", () => {
 		expect(result.code).toBe(0);
 		const token = result.stdout.trim();
 		expect(token).toMatch(/^rly_[\da-f]{64}$/);
-		expect(result.stderr).toContain("won't be shown again");
-		expect(result.stderr).toContain(`RLY_TOKEN=<token> rly setup --connect ${hub}`);
+		expect(result.stderr).toContain("shown once");
+		expect(result.stderr).toContain(`RLY_TOKEN=<token> npx @cutenode/rly setup --connect ${hub}`);
 		expect(result.stderr).not.toContain(token);
 		expect(await works(token)).toBe(true);
 	});
@@ -72,6 +72,17 @@ describe("rly tokens add", () => {
 		expect((await tokens(["rm", "bad name!"])).code).toBe(2);
 		expect((await tokens(["add", "ok", "--repos", "nodevu"])).code).toBe(2);
 		expect((await tokens(["add", "ok"])).code).toBe(2);
+	});
+
+	it("should name the repo it refuses, and say when --repos is empty", async () => {
+		// Act
+		const bad = await tokens(["add", "ok", "--repos", "cutenode/nodevu,nodevu"]);
+		const empty = await tokens(["add", "ok", "--repos", ","]);
+
+		// Assert
+		expect([bad.code, empty.code]).toEqual([2, 2]);
+		expect(bad.stderr).toContain('rly: "nodevu" isn\'t a repo or an org\n');
+		expect(empty.stderr).toContain("rly: --repos is empty\n");
 	});
 });
 
@@ -175,6 +186,8 @@ describe("with an admin token the hub doesn't know", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("rly setup --yes");
+		expect(result.stderr).toContain(
+			"why: The admin token in config.json doesn't match the hub's\nfix: Run `rly setup --yes`\n",
+		);
 	});
 });

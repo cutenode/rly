@@ -23,6 +23,10 @@ type Hub = DurableObjectStub<RlyHub>;
 const payloadPath = new RegExp(`^${paths.events}/(\\d+)$`);
 const tokenPath = new RegExp(`^${paths.tokens}/([^/]+)$`);
 
+// setup keeps the secrets the same on the Worker, each webhook and config.json. Setting one
+// by hand leaves the others behind.
+const ownerFix = "Run `rly setup --yes` on the owner's machine";
+
 export default withEvlog<Env>(async (request, env, _ctx, log) => {
 	const url = new URL(request.url);
 	const hub = env.HUB.getByName("hub");
@@ -62,13 +66,13 @@ async function receiveWebhook(
 	hub: Hub,
 	log: RequestLogger,
 ): Promise<Response> {
-	if (request.method !== "POST") throw createError({ message: "webhooks are POSTed", status: 405 });
+	if (request.method !== "POST") throw createError({ message: "use POST", status: 405 });
 	if (!env.WEBHOOK_SECRET) {
 		throw createError({
 			message: "the hub has no webhook secret",
 			status: 503,
 			why: "WEBHOOK_SECRET isn't set on this Worker",
-			fix: "Set it with `wrangler secret put WEBHOOK_SECRET`, using the same value as the GitHub webhook",
+			fix: ownerFix,
 		});
 	}
 	const kind = request.headers.get("X-GitHub-Event");
@@ -95,7 +99,7 @@ async function receiveWebhook(
 			message: "signature mismatch",
 			status: 401,
 			why: "X-Hub-Signature-256 is missing or wasn't made with this hub's secret",
-			fix: "Give the webhook the same secret as the Worker's WEBHOOK_SECRET",
+			fix: ownerFix,
 		});
 	}
 	const result = await hub.ingest(kind, delivery, body);
@@ -129,12 +133,12 @@ async function manageTokens(
 			message: "token management is off",
 			status: 503,
 			why: "ADMIN_TOKEN isn't set on this Worker",
-			fix: "Set it with `wrangler secret put ADMIN_TOKEN`",
+			fix: ownerFix,
 		});
 	}
 	const given = bearer(request);
 	if (given === undefined || !(await sameSecret(given, env.ADMIN_TOKEN))) {
-		throw createError({ message: "admin token required", status: 401 });
+		throw createError({ message: "wrong or missing admin token", status: 401 });
 	}
 	if (url.pathname === paths.tokens) {
 		if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
@@ -143,7 +147,7 @@ async function manageTokens(
 	const name = decodeURIComponent(tokenPath.exec(url.pathname)?.[1] ?? "");
 	if (!tokenNamePattern.test(name)) {
 		throw createError({
-			message: `bad token name "${name}"`,
+			message: `"${name}" can't be a token name`,
 			status: 400,
 			fix: "Use letters, digits, '.', '_' and '-', up to 64 characters",
 		});
@@ -162,7 +166,7 @@ async function manageTokens(
 		throw createError({
 			message: "bad token body",
 			status: 400,
-			fix: 'Send {"repos": ["owner/name", "owner/*" or "*"]}',
+			fix: 'Send {"repos": ["owner/name"]}. Each entry is owner/name, owner/* or *',
 		});
 	}
 	const scope = { name, repos: parsed.output.repos };

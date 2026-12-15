@@ -82,7 +82,7 @@ export async function lockMirror(
 		if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
 		throw new CliError("a mirror is already running", {
 			why: "One mirror per machine keeps one connection to the hub",
-			fix: "Use tail and wait, which read its files. Stop it first to start another",
+			fix: "`rly tail` and `rly wait` already read its files. To restart it, stop it first",
 		});
 	}
 }

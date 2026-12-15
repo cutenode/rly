@@ -1,4 +1,5 @@
 import { defineCommand } from "../command.ts";
+import { joinFix } from "../config.ts";
 import { CliError, exitCodes } from "../errors.ts";
 import { parseDuration } from "../options.ts";
 import { connect, setupOwner, type HookOutcome } from "../setup.ts";
@@ -54,7 +55,7 @@ export default defineCommand<SetupFlags>({
 			const token = context.globals.token || context.io.env.RLY_TOKEN;
 			if (!token) {
 				throw new CliError("--connect needs a token", {
-					fix: "Pass --token, which the hub's owner makes with `rly tokens add`",
+					fix: joinFix,
 					exitCode: exitCodes.usage,
 				});
 			}
@@ -64,9 +65,9 @@ export default defineCommand<SetupFlags>({
 				parseDuration(flags.timeout),
 			);
 			const kept = joined.ownHub
-				? `. You still own ${joined.ownHub}, which rly tokens manages`
+				? `. \`rly tokens\` still manages your hub at ${joined.ownHub}`
 				: "";
-			context.output(joined, `connected to ${joined.hub}, saved to ${joined.config}${kept}\n`);
+			context.output(joined, `joined ${joined.hub}, saved to ${joined.config}${kept}\n`);
 			return exitCodes.ok;
 		}
 		const result = await setupOwner(context, {
@@ -86,7 +87,7 @@ export default defineCommand<SetupFlags>({
 
 function describe(hook: HookOutcome): string {
 	if (hook.status === "failed")
-		return `${hook.repo}: failed: ${hook.error}${hook.fix ? `\n  fix: ${hook.fix}` : ""}`;
+		return `${hook.repo}: ${hook.error}${hook.fix ? `\n  fix: ${hook.fix}` : ""}`;
 	const fixed = hook.drift.length > 0 ? ` (fixed ${hook.drift.join(", ")})` : "";
-	return `${hook.repo}: hook ${hook.id} ${hook.status}${fixed}, ping ${hook.ping}${hook.ping === "missed" ? "\n  fix: rly doctor" : ""}`;
+	return `${hook.repo}: webhook ${hook.id} ${hook.status}${fixed}, ping ${hook.ping}${hook.ping === "missed" ? "\n  fix: Run `rly doctor`" : ""}`;
 }

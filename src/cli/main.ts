@@ -91,7 +91,11 @@ export async function run(argv: string[], io: Io): Promise<ExitCode> {
 
 function describe(error: CliError, json: boolean): string {
 	if (json) return `${JSON.stringify({ error: error.message, why: error.why, fix: error.fix })}\n`;
-	return [`rly: ${error.message}`, error.why, error.fix && `fix: ${error.fix}`]
+	return [
+		`rly: ${error.message}`,
+		error.why && `why: ${error.why}`,
+		error.fix && `fix: ${error.fix}`,
+	]
 		.filter(Boolean)
 		.join("\n")
 		.concat("\n");

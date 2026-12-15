@@ -34,9 +34,15 @@ const add = defineCommand<{ repos: string[] }>({
 		// commander has already refused a missing <name>.
 		const [name] = args as [string];
 		checkName(name);
+		if (flags.repos.length === 0) {
+			throw new CliError("--repos is empty", {
+				fix: "Use owner/name, owner/* or *",
+				exitCode: exitCodes.usage,
+			});
+		}
 		const bad = flags.repos.find((repo) => !repoPatternPattern.test(repo));
-		if (bad !== undefined || flags.repos.length === 0) {
-			throw new CliError(`"${bad ?? ""}" isn't a repo pattern`, {
+		if (bad !== undefined) {
+			throw new CliError(`"${bad}" isn't a repo or an org`, {
 				fix: "Use owner/name, owner/* or *",
 				exitCode: exitCodes.usage,
 			});
@@ -45,7 +51,7 @@ const add = defineCommand<{ repos: string[] }>({
 		const replaced = (await listTokens(admin)).some((token) => token.name === name);
 		const issued = await putToken(admin, name, flags.repos);
 		context.status({
-			message: `${replaced ? "replaced" : "made"} ${name}'s token for ${issued.repos.join(", ")}. It won't be shown again. They join with: RLY_TOKEN=<token> rly setup --connect ${admin.hub}`,
+			message: `${replaced ? "replaced" : "created"} token ${name} for ${issued.repos.join(", ")}, shown once. To join: RLY_TOKEN=<token> npx @cutenode/rly setup --connect ${admin.hub}`,
 			replaced,
 		});
 		context.output(issued, `${issued.token}\n`);

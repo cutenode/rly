@@ -56,7 +56,7 @@ describe("rly doctor on the owner's machine", () => {
 			"warn mirror",
 		]);
 		expect(report.checks.find((check) => check.name === "mirror")?.fix).toBe(
-			"rly mirror, kept running in the background",
+			"Run `rly mirror` and leave it running",
 		);
 	});
 
@@ -79,7 +79,30 @@ describe("rly doctor on the owner's machine", () => {
 		expect(report.checks.at(-1)).toEqual({
 			name: "mirror",
 			status: "ok",
-			detail: "running, at event 3",
+			detail: "running, at #3",
+			hub,
+		});
+	});
+
+	it("should see a running mirror that has no events yet", async () => {
+		// Arrange
+		const config = await readConfig(dirs);
+		const unlock = await lockMirror(dirs, () => undefined);
+		await writeMirrorState(dirs, {
+			hub,
+			tokenHash: hashToken(config.token ?? ""),
+			dir: home.stateDir,
+		});
+
+		// Act
+		const { report } = await doctor();
+		await unlock();
+
+		// Assert
+		expect(report.checks.at(-1)).toEqual({
+			name: "mirror",
+			status: "ok",
+			detail: "running, no events yet",
 			hub,
 		});
 	});
@@ -112,15 +135,15 @@ describe("rly doctor on the owner's machine", () => {
 				name: "secrets",
 				status: "fail",
 				detail: "WEBHOOK_SECRET isn't set and ADMIN_TOKEN isn't set",
-				fix: "rly setup --yes",
+				fix: "Run `rly setup --yes`",
 				hub,
 			},
 			{
 				name: "hook",
 				repo: "cutenode/nodevu",
 				status: "fail",
-				detail: `hook ${hook.id} drifted: active`,
-				fix: "rly setup --repos cutenode/nodevu --yes",
+				detail: `webhook ${hook.id} settings changed: active`,
+				fix: "Run `rly setup --repos cutenode/nodevu --yes`",
 				hub,
 			},
 			{
@@ -128,7 +151,7 @@ describe("rly doctor on the owner's machine", () => {
 				repo: "cutenode/nodevu",
 				status: "fail",
 				detail: expect.stringMatching(/^503 for ping at /),
-				fix: "rly setup --yes",
+				fix: "Run `rly setup --yes`",
 				hub,
 			},
 			expect.objectContaining({ name: "token", status: "ok" }),
@@ -159,21 +182,21 @@ describe("rly doctor on the owner's machine", () => {
 		// Assert
 		const forRepos = report.checks.filter((check) => check.repo !== undefined);
 		expect(forRepos).toEqual([
-			{ name: "hook", repo: "cutenode/nodevu", status: "ok", detail: `hook ${hook.id}`, hub },
+			{ name: "hook", repo: "cutenode/nodevu", status: "ok", detail: `webhook ${hook.id}`, hub },
 			{
 				name: "delivery",
 				repo: "cutenode/nodevu",
 				status: "fail",
 				detail: expect.stringMatching(/^no response for ping/),
-				fix: `Check the deploy above, then gh api --method POST repos/cutenode/nodevu/hooks/${hook.id}/pings`,
+				fix: `Fix the deploy check first, then run \`gh api --method POST repos/cutenode/nodevu/hooks/${hook.id}/pings\``,
 				hub,
 			},
 			{
 				name: "hook",
 				repo: "cutenode/rly",
 				status: "fail",
-				detail: `no hook to ${hub}/webhook`,
-				fix: "rly setup --repos cutenode/rly --yes",
+				detail: `no webhook points at ${hub}/webhook`,
+				fix: "Run `rly setup --repos cutenode/rly --yes`",
 				hub,
 			},
 			expect.objectContaining({
@@ -219,7 +242,7 @@ describe("rly doctor on the owner's machine", () => {
 			status: "warn",
 			detail: "no deliveries yet",
 			hub,
-			fix: `gh api --method POST repos/cutenode/nodevu/hooks/${hook.id}/pings`,
+			fix: `Run \`gh api --method POST repos/cutenode/nodevu/hooks/${hook.id}/pings\``,
 		});
 		expect(report.ok).toBe(true);
 	});
@@ -237,8 +260,8 @@ describe("rly doctor on the owner's machine", () => {
 		expect(report.checks).toContainEqual({
 			name: "secrets",
 			status: "fail",
-			detail: "WEBHOOK_SECRET isn't the one in config.json",
-			fix: "rly setup --yes",
+			detail: "WEBHOOK_SECRET differs from config.json",
+			fix: "Run `rly setup --yes`",
 			hub,
 		});
 	});
@@ -257,7 +280,7 @@ describe("rly doctor on the owner's machine", () => {
 		);
 		expect(report.checks[1]).toMatchObject({
 			detail: `couldn't reach ${hub}`,
-			fix: "rly setup --yes",
+			fix: "Run `rly setup --yes`",
 		});
 	});
 });
@@ -300,7 +323,7 @@ describe("rly doctor on a machine that joined a hub", () => {
 			name: "deploy",
 			status: "fail",
 			detail: `no rly hub at ${other.url}`,
-			fix: "Check the hub URL. The owner can redeploy it with `rly setup --yes`",
+			fix: "Check the hub URL. The hub's owner can rerun `rly setup --yes`",
 			hub: other.url,
 		});
 		expect(report.checks[1]).toMatchObject({
@@ -321,7 +344,7 @@ describe("rly doctor on a machine that joined a hub", () => {
 				name: "config",
 				status: "fail",
 				detail: "no hub configured",
-				fix: "rly setup --connect <hub url> --token <token>, with a token from the hub's owner",
+				fix: "Run `RLY_TOKEN=<token> rly setup --connect <hub url>` with a token from the hub's owner",
 			},
 		]);
 	});
@@ -339,6 +362,6 @@ describe("rly doctor's text", () => {
 		expect(result.stdout).toContain(
 			"fail  cloudflare: wrangler isn't signed in\n      fix: Run `npx --yes wrangler@",
 		);
-		expect(result.stdout).toContain("ok    hook cutenode/nodevu: hook ");
+		expect(result.stdout).toContain("ok    hook cutenode/nodevu: webhook ");
 	});
 });
