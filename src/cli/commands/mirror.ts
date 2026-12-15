@@ -5,6 +5,7 @@ import { defineCommand } from "../command.ts";
 import { CliError, exitCodes } from "../errors.ts";
 import { resumedLine } from "../lines.ts";
 import { appendLine, resumedTargets, targets, tidy } from "../mirror.ts";
+import { makePrivateDir } from "../private.ts";
 import { hashToken, lockMirror, readMirrorState, writeMirrorState } from "../state.ts";
 
 const tidyEveryMs = 60 * 60 * 1000;
@@ -55,6 +56,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 			);
 		const timer = setInterval(() => void tidyNow(), tidyEveryMs);
 		try {
+			await makePrivateDir(dir);
 			await save();
 			await tidyNow();
 			for await (const item of subscribe({ ...connection, since: seq, hubId, signal })) {

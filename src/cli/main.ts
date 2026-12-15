@@ -7,6 +7,7 @@ import { commands } from "./commands/index.ts";
 import { dirsFrom, readConfig, resolveConnection } from "./config.ts";
 import { CliError, exitCodes, type ExitCode } from "./errors.ts";
 import { formatLine } from "./format.ts";
+import { makePrivateDir } from "./private.ts";
 import { version } from "./version.ts";
 
 const exitHelp = `
@@ -23,6 +24,9 @@ New here, or setting this up for someone? Run: rly guide
 /** Runs rly with `argv` (no node or script path) and returns the exit code. */
 export async function run(argv: string[], io: Io): Promise<ExitCode> {
 	const dirs = dirsFrom(io.env);
+	// Logs and the mirror's files go under here and name private repos, so only you can open
+	// it. A folder that can't be made fails the mirror on its own, and leaves only logs unwritten.
+	await makePrivateDir(dirs.state).catch(() => undefined);
 	// Logs go to files for debugging, never to stdout, which carries events.
 	initLogger({
 		env: { service: "rly" },
