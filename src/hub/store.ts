@@ -79,11 +79,16 @@ export function hubId(sql: SqlStorage): string {
 }
 
 export function bounds(sql: SqlStorage): Bounds {
-	const seq =
-		sql.exec<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'events'").toArray()[0]
-			?.seq ?? 0;
+	const seq = newestSeq(sql);
 	const oldest = sql.exec<{ seq: number | null }>("SELECT MIN(seq) AS seq FROM events").one().seq;
 	return { seq, oldest: oldest ?? seq + 1 };
+}
+
+function newestSeq(sql: SqlStorage): number {
+	return (
+		sql.exec<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'events'").toArray()[0]
+			?.seq ?? 0
+	);
 }
 
 export function oldestReceivedAt(sql: SqlStorage): number | undefined {
@@ -93,21 +98,29 @@ export function oldestReceivedAt(sql: SqlStorage): number | undefined {
 	);
 }
 
-/** Drops what retention no longer keeps. Returns how many events went. */
+/**
+ * Drops events past the newest `maxEvents`, given the newest seq. Seqs go out in order with none
+ * skipped, so those are the seqs at or below `newest - maxEvents`: a primary key range that reads
+ * only the rows it drops. Returns how many went.
+ */
+export function capEvents(sql: SqlStorage, newest: number, limits: Retention = retention): number {
+	return sql
+		.exec("DELETE FROM events WHERE seq <= ? RETURNING seq", newest - limits.maxEvents)
+		.toArray().length;
+}
+
+/**
+ * Drops what retention no longer keeps. Returns how many events went. Each delete walks an index,
+ * so it reads about as many rows as it drops: Workers Free allows 5 million rows read a day.
+ */
 export function prune(sql: SqlStorage, now: number, limits: Retention = retention): number {
 	const cutoff = now - limits.maxAgeMs;
-	const dropped = sql
-		.exec(
-			`DELETE FROM events WHERE received_at < ?
-			OR seq <= (SELECT seq FROM events ORDER BY seq DESC LIMIT 1 OFFSET ?)
-			RETURNING seq`,
-			cutoff,
-			limits.maxEvents,
-		)
+	const expired = sql
+		.exec("DELETE FROM events WHERE received_at < ? RETURNING seq", cutoff)
 		.toArray().length;
 	sql.exec("DELETE FROM branch_prs WHERE seen_at < ?", cutoff);
 	sql.exec("DELETE FROM run_heads WHERE seen_at < ?", cutoff);
-	return dropped;
+	return expired + capEvents(sql, newestSeq(sql), limits);
 }
 
 export interface StoredPayload {

@@ -17,6 +17,7 @@ import { migrate } from "./migrate.ts";
 import { migrations } from "./migrations/index.ts";
 import {
 	bounds,
+	capEvents,
 	hubId,
 	eventsAfter,
 	findDelivery,
@@ -79,7 +80,8 @@ export class RlyHub extends DurableObject<Env> {
 			fields,
 			payload: payloadKept ? compressed : null,
 		});
-		prune(sql, now);
+		// Only the count cap here: it's a primary key range. Age expiry waits for the alarm.
+		capEvents(sql, event.seq);
 		const delivered = this.fanOut(event);
 		await this.scheduleExpiry();
 		return { ok: true, seq: event.seq, duplicate: false, delivered, payloadKept };

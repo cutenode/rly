@@ -19,7 +19,7 @@ import {
 } from "../../test/hub.ts";
 import { closeCodes, paths } from "../events/protocol.ts";
 import type { EventSummary } from "../events/summary.ts";
-import { retention } from "./store.ts";
+import { bounds, insertEvent, retention } from "./store.ts";
 
 afterEach(async () => {
 	await reset();
@@ -349,7 +349,104 @@ describe("retention", () => {
 	});
 });
 
+describe("storage cost", () => {
+	// Workers Free allows 5 million SQLite rows read a day. A query that scans a full hub reads
+	// thousands of rows, so a few thousand deliveries a day went over. Every query on these paths
+	// walks an index and reads a few rows, so 50 leaves room for new lookups but not for a scan.
+	const maxRowsRead = 50;
+
+	it("should read only a few rows per delivery when the hub is full", async () => {
+		// Arrange
+		const hub = await fullHub();
+		const body = JSON.stringify(fixtures["pull_request.opened"].payload);
+
+		// Act
+		const { read, result, kept } = await runInDurableObject(hub, async (instance, state) => {
+			const sql = state.storage.sql;
+			const counted = await rowsReadBy(sql, () =>
+				instance.ingest("pull_request", "measured", body),
+			);
+			return { ...counted, kept: bounds(sql) };
+		});
+
+		// Assert
+		expect(result).toMatchObject({ ok: true, seq: retention.maxEvents + 1 });
+		expect(kept).toEqual({ seq: retention.maxEvents + 1, oldest: 2 });
+		expect(read).toBeGreaterThan(0);
+		expect(read).toBeLessThanOrEqual(maxRowsRead);
+	});
+
+	it("should read only a few rows per alarm when nothing has expired", async () => {
+		// Arrange
+		const hub = await fullHub();
+
+		// Act
+		const { read, kept } = await runInDurableObject(hub, async (instance, state) => {
+			const counted = await rowsReadBy(state.storage.sql, () => instance.alarm());
+			return { ...counted, kept: bounds(state.storage.sql) };
+		});
+
+		// Assert
+		expect(kept).toEqual({ seq: retention.maxEvents, oldest: 1 });
+		expect(read).toBeGreaterThan(0);
+		expect(read).toBeLessThanOrEqual(maxRowsRead);
+	});
+});
+
 // Helpers
+
+/** A hub holding as many fresh events as retention keeps, and as many branch and run links. */
+async function fullHub() {
+	const hub = env.HUB.getByName("hub");
+	await runInDurableObject(hub, (_instance, state) => {
+		const sql = state.storage.sql;
+		const now = Date.now();
+		for (let i = 0; i < retention.maxEvents; i += 1) {
+			insertEvent(sql, {
+				delivery: `seed-${i}`,
+				receivedAt: now,
+				fields: { kind: "ping", prs: [] },
+				payload: null,
+			});
+			sql.exec(
+				"INSERT INTO branch_prs (repo, head_repo, branch, pr, seen_at) VALUES (?, ?, ?, ?, ?)",
+				base,
+				base,
+				`branch-${i}`,
+				i,
+				now,
+			);
+			sql.exec(
+				"INSERT INTO run_heads (repo, run_id, head_repo, seen_at) VALUES (?, ?, ?, ?)",
+				base,
+				i,
+				base,
+				now,
+			);
+		}
+	});
+	return hub;
+}
+
+/** Runs `act` and sums the rows read by every query it sent to `sql`. */
+async function rowsReadBy<T>(
+	sql: SqlStorage,
+	act: () => Promise<T>,
+): Promise<{ read: number; result: T }> {
+	const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+	const exec = sql.exec;
+	sql.exec = ((query: string, ...bindings: unknown[]) => {
+		const cursor = exec.call(sql, query, ...bindings);
+		cursors.push(cursor);
+		return cursor;
+	}) as SqlStorage["exec"];
+	try {
+		const result = await act();
+		return { read: cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0), result };
+	} finally {
+		sql.exec = exec;
+	}
+}
 
 /** Connects as a client that last saw hub instance `id`. */
 function withHub(id: string) {
