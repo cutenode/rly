@@ -445,6 +445,23 @@ describe("errors", () => {
 		});
 	});
 
+	it("should describe list flags without printing their empty default", async () => {
+		// Act
+		const helps = await Promise.all(
+			[
+				["tail", "--help"],
+				["setup", "--help"],
+				["tokens", "add", "--help"],
+			].map((argv) => cli(argv).done),
+		);
+
+		// Assert
+		for (const help of helps) {
+			expect(help.stdout).toContain("comma-separated or repeated");
+			expect(help.stdout).not.toContain("(default: [])");
+		}
+	});
+
 	it("should exit 2 on bad flags", async () => {
 		// Act
 		const badDuration = await cli(["wait", "--timeout", "soon"]).done;

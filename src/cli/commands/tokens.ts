@@ -1,18 +1,9 @@
 import { repoPatternPattern, tokenNamePattern } from "../../events/protocol.ts";
 import { defineCommand, defineGroup } from "../command.ts";
 import { CliError, exitCodes } from "../errors.ts";
+import { list } from "../options.ts";
 import { listTokens, putToken, removeToken } from "../hub-api.ts";
 import { ownerAdmin } from "../owner.ts";
-
-function list(value: string, previous: string[]): string[] {
-	return [
-		...previous,
-		...value
-			.split(",")
-			.map((part) => part.trim())
-			.filter(Boolean),
-	];
-}
 
 function checkName(name: string): void {
 	if (tokenNamePattern.test(name)) return;
@@ -24,11 +15,15 @@ function checkName(name: string): void {
 
 const add = defineCommand<{ repos: string[] }>({
 	name: "add",
-	summary: "create a token for a person or machine, shown once. An existing name gets a new token",
+	summary: "create or replace a token, shown once",
 	configure: (command) =>
 		command
 			.argument("<name>", "who or what it's for, like a machine name")
-			.requiredOption("--repos <repos>", "owner/name, owner/* or *, comma-separated", list, []),
+			.requiredOption(
+				"--repos <repos>",
+				"owner/name, owner/* or *, comma-separated or repeated",
+				list,
+			),
 	async run(context, flags, args) {
 		// commander has already refused a missing <name>.
 		const [name] = args as [string];

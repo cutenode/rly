@@ -1,12 +1,12 @@
 import { defineCommand } from "../command.ts";
 import { joinFix } from "../config.ts";
 import { CliError, exitCodes } from "../errors.ts";
-import { parseDuration } from "../options.ts";
+import { list, parseDuration } from "../options.ts";
 import { connect, setupOwner, type HookOutcome } from "../setup.ts";
 import { wranglerCommand } from "../wrangler.ts";
 
 interface SetupFlags {
-	repos: string[];
+	repos?: string[];
 	yes?: boolean;
 	name?: string;
 	accountId?: string;
@@ -14,33 +14,22 @@ interface SetupFlags {
 	timeout: string;
 }
 
-function list(value: string, previous: string[]): string[] {
-	return [
-		...previous,
-		...value
-			.split(",")
-			.map((part) => part.trim())
-			.filter(Boolean),
-	];
-}
-
 export default defineCommand<SetupFlags>({
 	name: "setup",
-	summary: "deploy your hub and add its webhooks, or join a hub with --connect",
+	summary: "deploy a hub and its webhooks, or join one with --connect",
 	configure: (command) =>
 		command
 			.option(
 				"--repos <repos>",
 				"repos (owner/name) and orgs (owner/*) to add webhooks to, comma-separated or repeated",
 				list,
-				[],
 			)
 			.option("--yes", "deploy without confirming. Pass --repos the first time")
 			.option("--name <worker>", "the Worker's name, the first part of its URL (default: rly)")
 			.option("--account-id <id>", "the Cloudflare account, when wrangler can see more than one")
 			.option(
 				"--connect <url>",
-				"join this hub instead of deploying one. Put its token in RLY_TOKEN",
+				"join this hub instead of deploying one. Put your token in RLY_TOKEN",
 			)
 			.option(
 				"--timeout <duration>",
@@ -72,7 +61,7 @@ export default defineCommand<SetupFlags>({
 			return exitCodes.ok;
 		}
 		const result = await setupOwner(context, {
-			repos: flags.repos,
+			repos: flags.repos ?? [],
 			yes: flags.yes === true,
 			timeoutMs: parseDuration(flags.timeout),
 			...(flags.name !== undefined && { name: flags.name }),

@@ -12,14 +12,11 @@ const tidyEveryMs = 60 * 60 * 1000;
 
 export default defineCommand<{ dir?: string; since?: string }>({
 	name: "mirror",
-	summary: "hold this machine's one connection to the hub and write events to files",
+	summary: "keep one connection to the hub and write its events to files",
 	configure: (command) =>
 		command
 			.option("--dir <path>", "where to write events (default: ~/.local/state/rly/events)")
-			.option(
-				"--since <seq>",
-				"start after this seq instead of where the last mirror stopped; 0 replays everything the hub has",
-			),
+			.option("--since <seq>", "start after this seq. 0 replays everything the hub has"),
 	async run(context, flags) {
 		const connection = await context.connection();
 		const { dirs, io } = context;

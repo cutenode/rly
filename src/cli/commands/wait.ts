@@ -13,7 +13,7 @@ import { lines } from "../source.ts";
 
 export default defineCommand<FilterFlags & { timeout: string }>({
 	name: "wait",
-	summary: "print the first matching event and exit. Exits 124 on timeout",
+	summary: "print the first matching event, or exit 124 on timeout",
 	configure: (command) =>
 		addFilterOptions(command).option("--timeout <duration>", "give up after this long", "30m"),
 	async run(context, flags) {
