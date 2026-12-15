@@ -25,45 +25,57 @@ export function parseSince(text: string, now = Date.now()): Since {
 	return /^\d+$/.test(text) ? { seq: Number(text) } : { atMs: now - parseDuration(text) };
 }
 
-function list(value: string, previous: string[]): string[] {
-	return [...previous, ...value.split(",").filter(Boolean)];
-}
-
-function numbers(value: string, previous: number[]): number[] {
+/**
+ * Collects a flag that takes a comma-separated list or repeats. The default lives here, not
+ * in commander, so --help doesn't print "(default: [])".
+ */
+export function list(value: string, previous: string[] = []): string[] {
 	return [
 		...previous,
 		...value
 			.split(",")
-			.filter(Boolean)
-			.map((part) => {
-				if (!/^\d+$/.test(part)) {
-					throw new CliError(`"${part}" isn't a pull request number`, {
-						exitCode: exitCodes.usage,
-					});
-				}
-				return Number(part);
-			}),
+			.map((part) => part.trim())
+			.filter(Boolean),
 	];
 }
 
-/** The filter flags tail and wait share. Each takes a comma list or repeats. */
+function numbers(value: string, previous: number[] = []): number[] {
+	return [
+		...previous,
+		...list(value).map((part) => {
+			if (!/^\d+$/.test(part)) {
+				throw new CliError(`"${part}" isn't a pull request number`, {
+					exitCode: exitCodes.usage,
+				});
+			}
+			return Number(part);
+		}),
+	];
+}
+
+/** The filter flags tail and wait share. Each takes a comma-separated list or repeats. */
 export function addFilterOptions(command: Command): Command {
 	return command
-		.option("--repo <pattern>", "owner/name, owner/* or *", list, [])
-		.option("--pr <number>", "pull request number", numbers, [])
-		.option("--kind <kind>", "GitHub event, like workflow_run", list, [])
-		.option("--action <action>", "event action, like completed", list, [])
-		.option("--since <seq|duration>", "replay events after a seq, or from a while ago (10m)");
+		.option("--repo <pattern>", "owner/name, owner/* or *, comma-separated or repeated", list)
+		.option("--pr <number>", "pull request numbers, comma-separated or repeated", numbers)
+		.option("--kind <kind>", "GitHub events, like workflow_run, comma-separated or repeated", list)
+		.option("--action <action>", "event actions, like completed, comma-separated or repeated", list)
+		.option("--since <seq|duration>", "start earlier: after a seq, or a duration back, like 10m");
 }
 
 export interface FilterFlags {
-	repo: string[];
-	pr: number[];
-	kind: string[];
-	action: string[];
+	repo?: string[];
+	pr?: number[];
+	kind?: string[];
+	action?: string[];
 	since?: string;
 }
 
 export function filterFrom(flags: FilterFlags): EventFilter {
-	return { repos: flags.repo, prs: flags.pr, kinds: flags.kind, actions: flags.action };
+	return {
+		repos: flags.repo ?? [],
+		prs: flags.pr ?? [],
+		kinds: flags.kind ?? [],
+		actions: flags.action ?? [],
+	};
 }

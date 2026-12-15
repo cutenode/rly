@@ -139,7 +139,9 @@ describe("POST /webhook", () => {
 
 		// Assert
 		expect(response.status).toBe(503);
-		expect(await response.json()).toMatchObject({ fix: expect.stringContaining("WEBHOOK_SECRET") });
+		expect(await response.json()).toMatchObject({
+			fix: "Ask the hub's owner to run `rly setup --yes`",
+		});
 	});
 });
 
@@ -272,7 +274,9 @@ describe("/admin/tokens", () => {
 
 		// Assert
 		expect(response.status).toBe(503);
-		expect(await response.json()).toMatchObject({ fix: expect.stringContaining("ADMIN_TOKEN") });
+		expect(await response.json()).toMatchObject({
+			fix: "Ask the hub's owner to run `rly setup --yes`",
+		});
 	});
 
 	it("should refuse other methods and a body that isn't JSON", async () => {

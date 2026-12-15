@@ -37,9 +37,9 @@ describe("formatLine", () => {
 
 		// Assert
 		expect(texts).toEqual([
-			"resumed from #4: replayed 2",
-			"resumed from #4: replayed 2, missed #5-#6",
-			"resumed from #4: replayed 2, hub was reset",
+			"resumed from #4, replayed 2 events",
+			"resumed from #4, replayed 2 events, missed #5-#6",
+			"resumed from #4, replayed 2 events, hub was reset",
 		]);
 	});
 });

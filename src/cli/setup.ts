@@ -71,9 +71,9 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 	const moved = name !== owner?.workerName || accountId !== owner.accountId;
 	if (owner?.hub !== undefined && moved) {
 		// A second Worker would leave the first one running, with its hooks and tokens out of reach.
-		throw new CliError(`this machine already runs a hub as "${owner.workerName}" at ${owner.hub}`, {
-			why: "Another --name or --account-id would deploy a second hub and orphan the first",
-			fix: `Drop --name and --account-id to keep that hub. To move, delete the old Worker with \`npx --yes wrangler@${wranglerVersion} delete --name ${owner.workerName}\`, remove "owner" from config.json, then run setup again`,
+		throw new CliError(`this machine already owns the hub "${owner.workerName}" at ${owner.hub}`, {
+			why: "Another --name or --account-id would deploy a second hub and leave the first running",
+			fix: `Drop --name and --account-id to keep that hub. To move, delete the old Worker with \`npx --yes wrangler@${wranglerVersion} delete --name ${owner.workerName}\`, remove "owner" from config.json, then run \`rly setup\` again`,
 			exitCode: exitCodes.usage,
 		});
 	}
@@ -99,7 +99,7 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 	const hubSecrets = { WEBHOOK_SECRET: secrets.webhookSecret, ADMIN_TOKEN: secrets.adminToken };
 	const hub = await deployHub(io, { name, accountId }, hubSecrets);
 	const health = await waitForSecrets(context, hub, hubSecrets, options.timeoutMs);
-	context.status({ message: `hub ${health.version} is up at ${hub}`, step: "health", hub });
+	context.status({ message: `rly ${health.version} is up at ${hub}`, step: "health", hub });
 
 	const admin: Admin = { hub, adminToken: secrets.adminToken };
 	const token = await machineToken(context, admin, saved, tokenName, repos, options.timeoutMs);
@@ -120,7 +120,7 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 			const result = await ensureHook(io, target, { url: webhook, secret: secrets.webhookSecret });
 			made.push({ target, result });
 			context.status({
-				message: `${target.spec}: hook ${result.id} ${result.status}`,
+				message: `${target.spec}: webhook ${result.id} ${result.status}`,
 				hook: result,
 			});
 		} catch (caught) {
@@ -186,7 +186,7 @@ export async function connect(
 async function chooseRepos(context: Context, given: string[]): Promise<string[]> {
 	if (given.length === 0 && context.io.prompt) {
 		const answer = await context.io.prompt(
-			"Repos for the hub (owner/name or owner/*, comma-separated): ",
+			"Repos to add webhooks to (owner/name or owner/*, comma-separated): ",
 		);
 		given = answer.split(",").map((repo) => repo.trim());
 	}
@@ -213,8 +213,8 @@ async function chooseRepos(context: Context, given: string[]): Promise<string[]>
 async function confirm(context: Context, yes: boolean, question: string): Promise<void> {
 	if (yes) return;
 	if (!context.io.prompt) {
-		throw new CliError("setup needs --yes when nobody is at the terminal", {
-			fix: "Pass --yes, with --repos",
+		throw new CliError("setup can't ask to confirm without a terminal", {
+			fix: "Pass --yes",
 			exitCode: exitCodes.usage,
 		});
 	}
@@ -246,7 +246,7 @@ async function waitForSecrets(
 		const problems = health ? await secretProblems(health, secrets) : [];
 		if (health && problems.length === 0) return health;
 		if (last) {
-			throw new CliError("the hub's secrets didn't take", {
+			throw new CliError("the hub's secrets haven't updated", {
 				why: `After ${timeoutMs / 1000}s, ${paths.health} still says ${problems.join(" and ")}`,
 				fix: "Run `rly setup --yes` again",
 			});
@@ -283,7 +283,7 @@ async function machineToken(
 		return { value: known, issued: false };
 	}
 	const issued = await putToken(admin, name, repos);
-	context.status({ message: `issued token ${name} for this machine`, step: "token", name });
+	context.status({ message: `created token ${name} for this machine`, step: "token", name });
 	return { value: issued.token, issued: true };
 }
 
@@ -302,7 +302,7 @@ async function refused(
 	} catch (error) {
 		if (error instanceof TokenRefused) return true;
 		context.status({
-			message: `couldn't check this machine's token, so it's kept: ${(error as Error).message}`,
+			message: `kept this machine's token without checking it: ${(error as Error).message}`,
 			step: "token",
 		});
 		return false;
@@ -350,7 +350,7 @@ async function pingEach(
 		} catch (error) {
 			wanted.delete(result.id);
 			context.status({
-				message: `${target.spec}: couldn't ping: ${String(error)}`,
+				message: `${target.spec}: couldn't ping: ${(error as Error).message}`,
 				repo: target.spec,
 			});
 		}

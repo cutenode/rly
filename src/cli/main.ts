@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { Command, CommanderError } from "commander";
 import { initLogger } from "evlog";
 import { createFsDrain } from "evlog/fs";
+import { TokenRefused } from "./client.ts";
 import type { CliCommand, Context, GlobalFlags, Io } from "./command.ts";
 import { commands } from "./commands/index.ts";
 import { dirsFrom, readConfig, resolveConnection } from "./config.ts";
@@ -13,7 +14,7 @@ import { version } from "./version.ts";
 const exitHelp = `
 Exit codes:
   0    done, or wait found a match
-  1    error: no hub or token, the hub refused the token, a file couldn't be written
+  1    error, or doctor found a problem. \`fix\` says what to do
   2    bad flags or arguments
   124  wait timed out
 
@@ -39,8 +40,8 @@ export async function run(argv: string[], io: Io): Promise<ExitCode> {
 	const program = new Command("rly")
 		.description("GitHub webhooks for local agents")
 		.option("--hub <url>", "hub URL (default: RLY_HUB or config.json)")
-		.option("--token <token>", "client token (default: RLY_TOKEN or config.json)")
-		.option("--json", "print JSON lines instead of text")
+		.option("--token <token>", "token (default: RLY_TOKEN or config.json)")
+		.option("--json", "print JSON instead of text")
 		.version(version)
 		.addHelpText("after", exitHelp)
 		.exitOverride()
@@ -84,10 +85,14 @@ export async function run(argv: string[], io: Io): Promise<ExitCode> {
 			);
 			return done ? exitCodes.ok : exitCodes.usage;
 		}
-		const cliError =
+		let cliError =
 			error instanceof CliError
 				? error
 				: new CliError(error instanceof Error ? error.message : String(error));
+		if (cliError instanceof TokenRefused) {
+			const config = await readConfig(dirs).catch(() => undefined);
+			if (config?.owner?.hub === cliError.hub) cliError = cliError.forOwner();
+		}
 		io.stderr(describe(cliError, json));
 		return cliError.exitCode;
 	}
@@ -95,7 +100,11 @@ export async function run(argv: string[], io: Io): Promise<ExitCode> {
 
 function describe(error: CliError, json: boolean): string {
 	if (json) return `${JSON.stringify({ error: error.message, why: error.why, fix: error.fix })}\n`;
-	return [`rly: ${error.message}`, error.why, error.fix && `fix: ${error.fix}`]
+	return [
+		`rly: ${error.message}`,
+		error.why && `why: ${error.why}`,
+		error.fix && `fix: ${error.fix}`,
+	]
 		.filter(Boolean)
 		.join("\n")
 		.concat("\n");

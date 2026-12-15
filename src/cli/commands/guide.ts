@@ -7,7 +7,7 @@ export const guideFile = new URL("../../../guide.md", import.meta.url);
 
 export default defineCommand({
 	name: "guide",
-	summary: "print the guide for agents: setup, joining, tail, wait, mirror, tokens and fixes",
+	summary: "print the setup and usage guide for agents",
 	configure: (command) => command,
 	async run(context) {
 		const guide = await readFile(guideFile, "utf8");

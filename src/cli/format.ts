@@ -8,7 +8,7 @@ export function formatLine(line: Line): string {
 			: line.missed
 				? `, missed #${line.missed.from}-#${line.missed.to}`
 				: "";
-		return `resumed from #${line.from}: replayed ${line.replayed}${lost}`;
+		return `resumed from #${line.from}, replayed ${line.replayed} ${line.replayed === 1 ? "event" : "events"}${lost}`;
 	}
 	const parts = [
 		`#${line.seq}`,

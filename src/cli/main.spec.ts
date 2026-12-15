@@ -299,7 +299,7 @@ describe("rly mirror", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("lost the mirror lock");
+		expect(result.stderr).toContain("another mirror took over");
 	});
 
 	it("should keep writing when tidying fails", async () => {
@@ -475,7 +475,7 @@ describe("errors", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("rly: no hub configured\nfix: Pass --hub and --token");
+		expect(result.stderr).toContain("rly: no hub configured\nfix: Run `rly setup`");
 	});
 
 	it("should print errors as JSON with --json", async () => {
@@ -485,8 +485,25 @@ describe("errors", () => {
 		// Assert
 		expect(JSON.parse(result.stderr)).toEqual({
 			error: "the hub refused this token",
-			fix: expect.stringContaining("--token"),
+			fix: expect.stringContaining("RLY_TOKEN=<token> rly setup --connect"),
 		});
+	});
+
+	it("should describe list flags without printing their empty default", async () => {
+		// Act
+		const helps = await Promise.all(
+			[
+				["tail", "--help"],
+				["setup", "--help"],
+				["tokens", "add", "--help"],
+			].map((argv) => cli(argv).done),
+		);
+
+		// Assert
+		for (const help of helps) {
+			expect(help.stdout).toContain("comma-separated or repeated");
+			expect(help.stdout).not.toContain("(default: [])");
+		}
 	});
 
 	it("should exit 2 on bad flags", async () => {

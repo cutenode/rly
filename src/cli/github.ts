@@ -146,7 +146,7 @@ async function gh(
 	});
 	if (result.code === 0) return result.stdout.trim() ? (JSON.parse(result.stdout) as unknown) : {};
 	if (result.code === 127) {
-		throw new CliError("the GitHub CLI isn't installed", {
+		throw new CliError("gh isn't installed", {
 			fix: "Install it from https://cli.github.com, then run `gh auth login`",
 		});
 	}
@@ -154,7 +154,13 @@ async function gh(
 		throw new CliError("gh isn't signed in to GitHub", { why: tail(result, 2), fix: signIn });
 	}
 	const status = Number(/\(HTTP (\d+)\)/.exec(result.stderr)?.[1]);
-	throw new CliError(`GitHub refused ${method} ${path}`, {
+	const whose = target.org ? `the ${target.spec.split("/")[0]} org` : target.spec;
+	// Anything else, like a 5xx or no network, isn't GitHub saying no.
+	const refused = [401, 403, 404].includes(status);
+	const message = refused
+		? `GitHub refused access to ${whose}'s webhooks`
+		: `gh couldn't read or change ${whose}'s webhooks`;
+	throw new CliError(message, {
 		why: tail(result, 2),
 		fix: ghFix(target, status),
 	});
@@ -169,10 +175,10 @@ function ghFix(target: HookTarget, status: number): string {
 	// GitHub answers 404 rather than 403 when the token can't see hooks.
 	const refused = [403, 404].includes(status);
 	if (target.org && refused) {
-		return "Org hooks need an org admin and the admin:org_hook scope: `gh auth refresh -h github.com -s admin:org_hook`";
+		return "Org webhooks need an org admin and the admin:org_hook scope: `gh auth refresh -h github.com -s admin:org_hook`";
 	}
 	if (refused) {
-		return `Repo hooks need admin rights on ${target.spec}. Check the name, and that \`gh auth status\` shows an admin account`;
+		return `Repo webhooks need admin rights on ${target.spec}. Check the name, and that \`gh auth status\` shows an admin account`;
 	}
-	return "Check `gh auth status`, then run it again";
+	return "Check `gh auth status`, then try again";
 }

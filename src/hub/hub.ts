@@ -93,7 +93,7 @@ export class RlyHub extends DurableObject<Env> {
 			return Response.json({ error: "expected a WebSocket upgrade" }, { status: 426 });
 		}
 		const scope = await this.authenticate(request);
-		if (!scope) return Response.json({ error: "unknown or revoked token" }, { status: 401 });
+		if (!scope) return Response.json({ error: "the hub refused this token" }, { status: 401 });
 		const url = new URL(request.url);
 		const sinceParam = url.searchParams.get("since");
 		const since = sinceParam === null ? undefined : Number(sinceParam);
@@ -127,13 +127,13 @@ export class RlyHub extends DurableObject<Env> {
 	/** The full payload of one event, if the token may see it. */
 	async payload(token: string | undefined, seq: number): Promise<Response> {
 		const scope = token === undefined ? undefined : await this.authenticateToken(token);
-		if (!scope) return Response.json({ error: "unknown or revoked token" }, { status: 401 });
+		if (!scope) return Response.json({ error: "the hub refused this token" }, { status: 401 });
 		const stored = storedPayload(this.ctx.storage.sql, seq);
 		if (!stored || !inScope(scope.repos, stored.summary)) {
 			return Response.json(
 				{
 					error: `no event ${seq}`,
-					why: "It never existed, retention dropped it, or this token can't see its repo",
+					why: "It expired, or this token can't see its repo",
 				},
 				{ status: 404 },
 			);

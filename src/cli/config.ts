@@ -63,12 +63,19 @@ export async function readConfig(dirs: Dirs): Promise<Config> {
 	} catch {
 		return {};
 	}
-	const parsed = v.safeParse(configSchema, JSON.parse(text));
-	if (!parsed.success) {
-		throw new CliError(`${file} isn't a valid rly config`, {
-			why: v.summarize(parsed.issues),
+	const invalid = (why: string) =>
+		new CliError(`${file} isn't a valid rly config`, {
+			why,
+			fix: "Fix the file, or delete it and run `rly setup` again",
 		});
+	let json: unknown;
+	try {
+		json = JSON.parse(text);
+	} catch (error) {
+		throw invalid((error as SyntaxError).message);
 	}
+	const parsed = v.safeParse(configSchema, json);
+	if (!parsed.success) throw invalid(v.summarize(parsed.issues));
 	return parsed.output;
 }
 
@@ -85,6 +92,19 @@ export interface Connection {
 	token: string;
 }
 
+/** How to join a hub. The token goes in RLY_TOKEN, since other processes can see --token. */
+export function joinCommand(hub = "<hub url>"): string {
+	return `RLY_TOKEN=<token> rly setup --connect ${hub}`;
+}
+
+export const joinFix = `Run \`${joinCommand()}\` with a token from the hub's owner`;
+
+/** For a machine with no hub or token yet. */
+export const noConfigFix = `Run \`rly setup\`, or \`${joinCommand()}\` to join a hub`;
+
+/** For a hub that doesn't answer, or isn't a hub. */
+export const checkHubFix = "Check the hub URL, or ask the hub's owner to run `rly setup --yes`";
+
 /** Flags beat RLY_HUB and RLY_TOKEN, which beat config.json. */
 export function resolveConnection(
 	flags: { hub?: string | undefined; token?: string | undefined },
@@ -96,7 +116,7 @@ export function resolveConnection(
 	const token = flags.token || env.RLY_TOKEN || config.token;
 	if (!hub || !token) {
 		throw new CliError(`no ${hub ? "token" : "hub"} configured`, {
-			fix: "Pass --hub and --token, set RLY_HUB and RLY_TOKEN, or add them to ~/.config/rly/config.json",
+			fix: noConfigFix,
 		});
 	}
 	return { hub: hub.replace(/\/+$/, ""), token };

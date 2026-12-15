@@ -233,7 +233,7 @@ describe("subscribe", () => {
 		expect(error).toBeInstanceOf(CliError);
 		expect(error).toMatchObject({
 			message: "the hub refused this token",
-			fix: expect.stringContaining("--token"),
+			fix: expect.stringContaining("RLY_TOKEN=<token> rly setup --connect"),
 		});
 	});
 
@@ -257,7 +257,7 @@ describe("subscribe", () => {
 		const error = await items.next().catch((caught: unknown) => caught);
 
 		// Assert
-		expect(error).toMatchObject({ message: "this token was revoked" });
+		expect(error).toMatchObject({ message: "the hub refused this token", why: "It was revoked" });
 	});
 
 	it("should always deliver every event exactly once, in order, whatever drops happen", async () => {

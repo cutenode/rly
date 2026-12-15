@@ -1,7 +1,7 @@
 /** Exit codes every command uses. They're in the README and `rly --help`. */
 export const exitCodes = {
 	ok: 0,
-	/** Something went wrong: no config, the hub refused the token, a file couldn't be written. */
+	/** Something went wrong, or doctor found a problem. The error's fix says what to do. */
 	error: 1,
 	/** Bad flags or arguments. */
 	usage: 2,
