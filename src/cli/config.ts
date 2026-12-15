@@ -104,8 +104,11 @@ export function joinCommand(hub = "<hub url>"): string {
 
 export const joinFix = `Run \`${joinCommand()}\` with a token from the hub's owner`;
 
+/** For a machine with no hub or token yet. */
+export const noConfigFix = `Run \`rly setup\`, or \`${joinCommand()}\` to join a hub`;
+
 /** For a hub that doesn't answer, or isn't a hub. */
-export const checkHubFix = "Check the hub URL. The hub's owner can rerun `rly setup --yes`";
+export const checkHubFix = "Check the hub URL, or ask the hub's owner to run `rly setup --yes`";
 
 /** Flags beat RLY_HUB and RLY_TOKEN, which beat config.json. */
 export function resolveConnection(
@@ -118,7 +121,7 @@ export function resolveConnection(
 	const token = flags.token || env.RLY_TOKEN || config.token;
 	if (!hub || !token) {
 		throw new CliError(`no ${hub ? "token" : "hub"} configured`, {
-			fix: `Run \`rly setup\`, or \`${joinCommand()}\` to join a hub`,
+			fix: noConfigFix,
 		});
 	}
 	return { hub: hub.replace(/\/+$/, ""), token };

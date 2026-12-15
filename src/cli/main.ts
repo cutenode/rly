@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { Command, CommanderError } from "commander";
 import { initLogger } from "evlog";
 import { createFsDrain } from "evlog/fs";
+import { TokenRefused } from "./client.ts";
 import type { CliCommand, Context, GlobalFlags, Io } from "./command.ts";
 import { commands } from "./commands/index.ts";
 import { dirsFrom, readConfig, resolveConnection } from "./config.ts";
@@ -80,10 +81,14 @@ export async function run(argv: string[], io: Io): Promise<ExitCode> {
 			);
 			return done ? exitCodes.ok : exitCodes.usage;
 		}
-		const cliError =
+		let cliError =
 			error instanceof CliError
 				? error
 				: new CliError(error instanceof Error ? error.message : String(error));
+		if (cliError instanceof TokenRefused) {
+			const config = await readConfig(dirs).catch(() => undefined);
+			if (config?.owner?.hub === cliError.hub) cliError = cliError.forOwner();
+		}
 		io.stderr(describe(cliError, json));
 		return cliError.exitCode;
 	}

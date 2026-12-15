@@ -66,7 +66,7 @@ const rm = defineCommand({
 		const [name] = args as [string];
 		checkName(name);
 		await removeToken(await ownerAdmin(context), name);
-		context.status({ message: `revoked ${name}`, revoked: name });
+		context.status({ message: `revoked token ${name}`, revoked: name });
 		return exitCodes.ok;
 	},
 });

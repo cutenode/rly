@@ -73,7 +73,7 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 		// A second Worker would leave the first one running, with its hooks and tokens out of reach.
 		throw new CliError(`this machine already owns the hub "${owner.workerName}" at ${owner.hub}`, {
 			why: "Another --name or --account-id would deploy a second hub and leave the first running",
-			fix: `Drop --name and --account-id to keep that hub. To move, delete the old Worker with \`npx --yes wrangler@${wranglerVersion} delete --name ${owner.workerName}\`, remove "owner" from config.json, then run setup again`,
+			fix: `Drop --name and --account-id to keep that hub. To move, delete the old Worker with \`npx --yes wrangler@${wranglerVersion} delete --name ${owner.workerName}\`, remove "owner" from config.json, then run \`rly setup\` again`,
 			exitCode: exitCodes.usage,
 		});
 	}
@@ -99,7 +99,7 @@ export async function setupOwner(context: Context, options: SetupOptions): Promi
 	const hubSecrets = { WEBHOOK_SECRET: secrets.webhookSecret, ADMIN_TOKEN: secrets.adminToken };
 	const hub = await deployHub(io, { name, accountId }, hubSecrets);
 	const health = await waitForSecrets(context, hub, hubSecrets, options.timeoutMs);
-	context.status({ message: `hub ${health.version} is up at ${hub}`, step: "health", hub });
+	context.status({ message: `rly ${health.version} is up at ${hub}`, step: "health", hub });
 
 	const admin: Admin = { hub, adminToken: secrets.adminToken };
 	const token = await machineToken(context, admin, saved, tokenName, repos, options.timeoutMs);
@@ -302,7 +302,7 @@ async function refused(
 	} catch (error) {
 		if (error instanceof TokenRefused) return true;
 		context.status({
-			message: `couldn't check this machine's token, so it's kept: ${(error as Error).message}`,
+			message: `kept this machine's token without checking it: ${(error as Error).message}`,
 			step: "token",
 		});
 		return false;

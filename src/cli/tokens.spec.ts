@@ -105,7 +105,9 @@ describe("rly tokens rm", () => {
 
 		// Assert
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain('no token "never-made"');
+		expect(result.stderr).toBe(
+			'rly: no token "never-made"\nfix: Run `rly tokens ls` to see the names\n',
+		);
 	});
 });
 

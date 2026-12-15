@@ -1,8 +1,14 @@
 import { createLogger } from "evlog";
 import { paths, type Health, type SecretName } from "../events/protocol.ts";
-import { checkConnection } from "./client.ts";
+import { checkConnection, TokenRefused } from "./client.ts";
 import type { Context } from "./command.ts";
-import { joinFix, readConfig, resolveConnection, type Config, type Connection } from "./config.ts";
+import {
+	noConfigFix,
+	readConfig,
+	resolveConnection,
+	type Config,
+	type Connection,
+} from "./config.ts";
 import { CliError } from "./errors.ts";
 import { findHooks, hookDrift, hookTarget, lastDelivery, type HookTarget } from "./github.ts";
 import { fetchHealth, secretProblems } from "./hub-api.ts";
@@ -80,14 +86,14 @@ export async function diagnose(context: Context, timeoutMs: number): Promise<Rep
 			name: "config",
 			status: "fail",
 			detail: (error as CliError).message,
-			fix: config.owner ? redeploy : joinFix,
+			fix: config.owner ? redeploy : noConfigFix,
 		});
 		return report(checks, { ...(own && { own }) });
 	}
 	if (connection.hub !== own) {
 		checks.push(...(await checkHub(connection.hub, undefined, limit())));
 	}
-	checks.push({ ...(await checkToken(context, connection, timeoutMs)), hub: connection.hub });
+	checks.push({ ...(await checkToken(context, connection, own, timeoutMs)), hub: connection.hub });
 	checks.push({ ...(await checkMirror(context, connection)), hub: connection.hub });
 	return report(checks, { ...(own && { own }), reads: connection.hub });
 }
@@ -181,13 +187,15 @@ async function checkSecrets(
 async function checkToken(
 	context: Context,
 	connection: Connection,
+	own: string | undefined,
 	timeoutMs: number,
 ): Promise<Check> {
 	try {
 		const ready = await checkConnection(connection, context.io.signal, timeoutMs);
 		return { name: "token", status: "ok", detail: `connected, newest event #${ready.seq}` };
 	} catch (error) {
-		const { message, fix } = error as CliError;
+		const refusedOwn = error instanceof TokenRefused && connection.hub === own;
+		const { message, fix } = refusedOwn ? error.forOwner() : (error as CliError);
 		return { name: "token", status: "fail", detail: message, ...(fix && { fix }) };
 	}
 }
@@ -211,12 +219,12 @@ async function checkHook(context: Context, target: HookTarget, hub: string): Pro
 		const drift = hookDrift(hook);
 		const hookCheck: Check =
 			drift.length === 0
-				? { name: "hook", repo, status: "ok", detail: `webhook ${hook.id}` }
+				? { name: "hook", repo, status: "ok", detail: `${hook.id}` }
 				: {
 						name: "hook",
 						repo,
 						status: "fail",
-						detail: `webhook ${hook.id} settings changed: ${drift.join(", ")}`,
+						detail: `${hook.id} has changed settings: ${drift.join(", ")}`,
 						fix: fixHook,
 					};
 		return [hookCheck, await checkDelivery(context, target, hook.id)];
@@ -249,7 +257,9 @@ async function checkDelivery(context: Context, target: HookTarget, id: number): 
 		repo,
 		status: "fail",
 		detail: `${delivery.status_code || "no response"} for ${what}`,
-		fix: secretTrouble ? redeploy : `Fix the deploy check first, then run \`${ping}\``,
+		fix: secretTrouble
+			? redeploy
+			: `If the deploy check failed, fix that first. Then run \`${ping}\``,
 	};
 }
 

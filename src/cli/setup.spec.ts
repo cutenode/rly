@@ -650,7 +650,7 @@ describe("rly setup when things are slow or broken", () => {
 		// Assert
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain(
-			"cutenode/nodevu: couldn't ping: GitHub refused access to cutenode/nodevu's webhooks\n",
+			"cutenode/nodevu: couldn't ping: gh couldn't read or change cutenode/nodevu's webhooks\n",
 		);
 		expect(Date.now() - started).toBeLessThan(5000);
 	});
@@ -670,7 +670,7 @@ describe("rly setup and this machine's token", () => {
 
 		// Assert
 		expect(again.json<SetupResult>().token.issued).toBe(false);
-		expect(again.stderr).toContain("couldn't check this machine's token, so it's kept");
+		expect(again.stderr).toContain("kept this machine's token without checking it");
 		expect((await savedConfig()).owner?.token).toBe(saved);
 		await expect(
 			checkConnection(

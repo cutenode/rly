@@ -140,7 +140,7 @@ describe("POST /webhook", () => {
 		// Assert
 		expect(response.status).toBe(503);
 		expect(await response.json()).toMatchObject({
-			fix: "Run `rly setup --yes` on the owner's machine",
+			fix: "Ask the hub's owner to run `rly setup --yes`",
 		});
 	});
 });
@@ -275,7 +275,7 @@ describe("/admin/tokens", () => {
 		// Assert
 		expect(response.status).toBe(503);
 		expect(await response.json()).toMatchObject({
-			fix: "Run `rly setup --yes` on the owner's machine",
+			fix: "Ask the hub's owner to run `rly setup --yes`",
 		});
 	});
 

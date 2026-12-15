@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeHome, runCli, type CliHome } from "../../test/cli.ts";
 import { fakeCloud, type FakeCloud } from "../../test/fake-cloud.ts";
@@ -142,7 +144,7 @@ describe("rly doctor on the owner's machine", () => {
 				name: "hook",
 				repo: "cutenode/nodevu",
 				status: "fail",
-				detail: `webhook ${hook.id} settings changed: active`,
+				detail: `${hook.id} has changed settings: active`,
 				fix: "Run `rly setup --repos cutenode/nodevu --yes`",
 				hub,
 			},
@@ -182,13 +184,13 @@ describe("rly doctor on the owner's machine", () => {
 		// Assert
 		const forRepos = report.checks.filter((check) => check.repo !== undefined);
 		expect(forRepos).toEqual([
-			{ name: "hook", repo: "cutenode/nodevu", status: "ok", detail: `webhook ${hook.id}`, hub },
+			{ name: "hook", repo: "cutenode/nodevu", status: "ok", detail: `${hook.id}`, hub },
 			{
 				name: "delivery",
 				repo: "cutenode/nodevu",
 				status: "fail",
 				detail: expect.stringMatching(/^no response for ping/),
-				fix: `Fix the deploy check first, then run \`gh api --method POST repos/cutenode/nodevu/hooks/${hook.id}/pings\``,
+				fix: `If the deploy check failed, fix that first. Then run \`gh api --method POST repos/cutenode/nodevu/hooks/${hook.id}/pings\``,
 				hub,
 			},
 			{
@@ -323,7 +325,7 @@ describe("rly doctor on a machine that joined a hub", () => {
 			name: "deploy",
 			status: "fail",
 			detail: `no rly hub at ${other.url}`,
-			fix: "Check the hub URL. The hub's owner can rerun `rly setup --yes`",
+			fix: "Check the hub URL, or ask the hub's owner to run `rly setup --yes`",
 			hub: other.url,
 		});
 		expect(report.checks[1]).toMatchObject({
@@ -344,7 +346,7 @@ describe("rly doctor on a machine that joined a hub", () => {
 				name: "config",
 				status: "fail",
 				detail: "no hub configured",
-				fix: "Run `RLY_TOKEN=<token> rly setup --connect <hub url>` with a token from the hub's owner",
+				fix: "Run `rly setup`, or `RLY_TOKEN=<token> rly setup --connect <hub url>` to join a hub",
 			},
 		]);
 	});
@@ -362,6 +364,56 @@ describe("rly doctor's text", () => {
 		expect(result.stdout).toContain(
 			"fail  cloudflare: wrangler isn't signed in\n      fix: Run `npx --yes wrangler@",
 		);
-		expect(result.stdout).toContain("ok    hook cutenode/nodevu: webhook ");
+		expect(result.stdout).toMatch(/^ok {4}webhook cutenode\/nodevu: \d+$/m);
+	});
+});
+
+describe("a refused token on the hub owner's machine", () => {
+	const refused = { RLY_TOKEN: "rly_refused" };
+
+	it("should have doctor point at setup, which replaces it, not at the hub's owner", async () => {
+		// Act
+		const result = await runCli(["doctor", "--json"], { home, exec: cloud.exec, env: refused });
+
+		// Assert
+		expect(result.json<Report>().checks).toContainEqual({
+			name: "token",
+			status: "fail",
+			detail: "the hub refused this token",
+			fix: "Run `rly setup --yes`",
+			hub,
+		});
+	});
+
+	it("should have every other command point at setup too", async () => {
+		// Act
+		const result = await runCli(["wait", "--timeout", "5s"], {
+			home,
+			exec: cloud.exec,
+			env: refused,
+		});
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(result.stderr).toBe("rly: the hub refused this token\nfix: Run `rly setup --yes`\n");
+	});
+
+	it("should still report the refused token when joining from a broken config.json", async () => {
+		// Arrange
+		const broken = await makeHome();
+		await mkdir(broken.configDir, { recursive: true });
+		await writeFile(join(broken.configDir, "config.json"), "{ not json");
+
+		// Act
+		const result = await runCli(["setup", "--connect", hub], {
+			home: broken,
+			exec: cloud.exec,
+			env: refused,
+		});
+
+		// Assert
+		expect(result.stderr).toBe(
+			`rly: the hub refused this token\nfix: Ask the hub's owner for a new token, then run \`RLY_TOKEN=<token> rly setup --connect ${hub}\`\n`,
+		);
 	});
 });

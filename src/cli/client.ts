@@ -182,16 +182,30 @@ function connectOnce(
  * The hub turned the token away: it's unknown, revoked or was rotated. Unlike a dropped
  * socket or a hub that's slow to answer, another try won't help.
  */
-export class TokenRefused extends CliError {}
+export class TokenRefused extends CliError {
+	readonly hub: string;
+
+	constructor(hub: string, why?: string) {
+		super("the hub refused this token", {
+			...(why && { why }),
+			fix: `Ask the hub's owner for a new token, then run \`${joinCommand(hub)}\``,
+		});
+		this.hub = hub;
+	}
+
+	/** On the machine that owns the hub, setup replaces a refused token itself. */
+	forOwner(): CliError {
+		return new CliError(this.message, {
+			...(this.why && { why: this.why }),
+			fix: "Run `rly setup --yes`",
+		});
+	}
+}
 
 function fatalError(closed: Raw & { type: "closed" }, hub: string): CliError | undefined {
 	const revoked = closed.code === closeCodes.tokenRevoked;
-	if (closed.status === 401 || revoked) {
-		return new TokenRefused("the hub refused this token", {
-			...(revoked && { why: "It was revoked" }),
-			fix: `Ask the hub's owner for a new token, then run \`${joinCommand(hub)}\``,
-		});
-	}
+	if (closed.status === 401 || revoked)
+		return new TokenRefused(hub, revoked ? "It was revoked" : undefined);
 	if (closed.status === 404) return new CliError(`no rly hub at ${hub}`, { fix: checkHubFix });
 	return undefined;
 }

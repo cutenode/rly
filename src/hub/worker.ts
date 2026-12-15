@@ -25,7 +25,8 @@ const tokenPath = new RegExp(`^${paths.tokens}/([^/]+)$`);
 
 // setup keeps the secrets the same on the Worker, each webhook and config.json. Setting one
 // by hand leaves the others behind.
-const ownerFix = "Run `rly setup --yes` on the owner's machine";
+const ownerFix = "Ask the hub's owner to run `rly setup --yes`";
+const listTokensFix = "Run `rly tokens ls` to see the names";
 
 export default withEvlog<Env>(async (request, env, _ctx, log) => {
 	const url = new URL(request.url);
@@ -130,7 +131,7 @@ async function manageTokens(
 ): Promise<Response> {
 	if (!env.ADMIN_TOKEN) {
 		throw createError({
-			message: "token management is off",
+			message: "the hub has no admin token",
 			status: 503,
 			why: "ADMIN_TOKEN isn't set on this Worker",
 			fix: ownerFix,
@@ -155,7 +156,7 @@ async function manageTokens(
 	log.set({ admin: { token: name, method: request.method } });
 	if (request.method === "DELETE") {
 		if (!(await hub.removeToken(name)))
-			throw createError({ message: `no token "${name}"`, status: 404 });
+			throw createError({ message: `no token "${name}"`, status: 404, fix: listTokensFix });
 		return new Response(null, { status: 204 });
 	}
 	if (request.method !== "PUT" && request.method !== "PATCH") {
@@ -173,7 +174,7 @@ async function manageTokens(
 	// PUT issues a new value. PATCH only changes the repos, so the token's sockets stay open.
 	if (request.method === "PUT") return Response.json(await hub.putToken(scope));
 	if (!(await hub.setTokenRepos(scope))) {
-		throw createError({ message: `no token "${name}"`, status: 404 });
+		throw createError({ message: `no token "${name}"`, status: 404, fix: listTokensFix });
 	}
 	return Response.json(scope);
 }

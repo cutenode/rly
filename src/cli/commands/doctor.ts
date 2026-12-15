@@ -20,7 +20,9 @@ export default defineCommand<{ timeout: string }>({
 });
 
 function describe(check: Check): string {
-	const name = check.repo ? `${check.name} ${check.repo}` : check.name;
+	// The JSON name stays "hook", which agents match on. People read "webhook".
+	const label = check.name === "hook" ? "webhook" : check.name;
+	const name = check.repo ? `${label} ${check.repo}` : label;
 	const fix = check.fix ? `      fix: ${check.fix}\n` : "";
 	return `${check.status.padEnd(5)} ${name}: ${check.detail}\n${fix}`;
 }

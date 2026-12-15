@@ -155,7 +155,12 @@ async function gh(
 	}
 	const status = Number(/\(HTTP (\d+)\)/.exec(result.stderr)?.[1]);
 	const whose = target.org ? `the ${target.spec.split("/")[0]} org` : target.spec;
-	throw new CliError(`GitHub refused access to ${whose}'s webhooks`, {
+	// Anything else, like a 5xx or no network, isn't GitHub saying no.
+	const refused = [401, 403, 404].includes(status);
+	const message = refused
+		? `GitHub refused access to ${whose}'s webhooks`
+		: `gh couldn't read or change ${whose}'s webhooks`;
+	throw new CliError(message, {
 		why: tail(result, 2),
 		fix: ghFix(target, status),
 	});
