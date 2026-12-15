@@ -24,8 +24,7 @@ function checkName(name: string): void {
 
 const add = defineCommand<{ repos: string[] }>({
 	name: "add",
-	summary:
-		"make a token for a person or machine; it's shown once. An existing name gets a new token",
+	summary: "create a token for a person or machine, shown once. An existing name gets a new token",
 	configure: (command) =>
 		command
 			.argument("<name>", "who or what it's for, like a machine name")

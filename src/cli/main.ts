@@ -12,7 +12,7 @@ import { version } from "./version.ts";
 const exitHelp = `
 Exit codes:
   0    done, or wait found a match
-  1    error: no hub or token, the hub refused the token, a file couldn't be written
+  1    error, or doctor found a problem. \`fix\` says what to do
   2    bad flags or arguments
   124  wait timed out
 
@@ -35,8 +35,8 @@ export async function run(argv: string[], io: Io): Promise<ExitCode> {
 	const program = new Command("rly")
 		.description("GitHub webhooks for local agents")
 		.option("--hub <url>", "hub URL (default: RLY_HUB or config.json)")
-		.option("--token <token>", "client token (default: RLY_TOKEN or config.json)")
-		.option("--json", "print JSON lines instead of text")
+		.option("--token <token>", "token (default: RLY_TOKEN or config.json)")
+		.option("--json", "print JSON instead of text")
 		.version(version)
 		.addHelpText("after", exitHelp)
 		.exitOverride()

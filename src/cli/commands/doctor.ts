@@ -5,10 +5,9 @@ import { parseDuration } from "../options.ts";
 
 export default defineCommand<{ timeout: string }>({
 	name: "doctor",
-	summary:
-		"check Cloudflare, the deploy, secrets, token, each hook and the mirror, and name each fix",
+	summary: "check your setup and print a fix for each problem",
 	configure: (command) =>
-		command.option("--timeout <duration>", "how long to wait for the hub to say hello", "15s"),
+		command.option("--timeout <duration>", "how long to wait for the hub to answer", "15s"),
 	async run(context, flags) {
 		const report = await diagnose(context, parseDuration(flags.timeout));
 		const hubs = [

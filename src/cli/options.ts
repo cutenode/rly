@@ -53,7 +53,7 @@ export function addFilterOptions(command: Command): Command {
 		.option("--pr <number>", "pull request number", numbers, [])
 		.option("--kind <kind>", "GitHub event, like workflow_run", list, [])
 		.option("--action <action>", "event action, like completed", list, [])
-		.option("--since <seq|duration>", "replay events after a seq, or from a while ago (10m)");
+		.option("--since <seq|duration>", "also replay earlier events: after a seq, or the last 10m");
 }
 
 export interface FilterFlags {
