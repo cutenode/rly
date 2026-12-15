@@ -1,8 +1,18 @@
-import { mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	stat,
+	utimes,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { modeOf, modesApply, modesUnder } from "../../test/modes.ts";
 import type { EventSummary } from "../events/summary.ts";
 import {
 	appendLine,
@@ -204,6 +214,69 @@ describe("tidy after a crash", () => {
 		// Assert
 		const lines = (await readFile(join(dir, "all.jsonl"), "utf8")).split("\n");
 		expect(JSON.parse(lines[2] ?? "")).toMatchObject({ seq: 3 });
+	});
+});
+
+describe.runIf(modesApply)("mirror file modes", () => {
+	it("should make new folders only you can open and new files only you can read", async () => {
+		// Arrange
+		const dir = join(await mkdtemp(join(tmpdir(), "rly-modes-")), "events");
+		const pr = event({ prs: [874], branch: "bnb/fix" });
+
+		// Act
+		await appendLine(dir, targets(pr) ?? [], pr);
+
+		// Assert
+		expect(await modesUnder(dir)).toEqual({
+			".": 0o700,
+			"all.jsonl": 0o600,
+			cutenode: 0o700,
+			"cutenode/nodevu": 0o700,
+			"cutenode/nodevu/all.jsonl": 0o600,
+			"cutenode/nodevu/pr-874.jsonl": 0o600,
+			"cutenode/nodevu/branch-bnb%2Ffix.jsonl": 0o600,
+		});
+	});
+
+	it("should keep a rotated all.jsonl and the one after it private", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-modes-"));
+		await writeFile(join(dir, "all.jsonl"), Buffer.alloc(maxAllBytes + 1, "\n"));
+		await chmod(join(dir, "all.jsonl"), 0o644);
+
+		// Act
+		await tidy(dir, Date.now());
+		await appendLine(dir, ["all.jsonl"], event({}));
+
+		// Assert
+		expect(await modesUnder(dir)).toEqual({ ".": 0o700, "all.jsonl": 0o600, "all.jsonl.1": 0o600 });
+	});
+
+	it("should tighten a file made before rly made them private when it writes to it", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-modes-"));
+		await writeFile(join(dir, "all.jsonl"), "");
+		await chmod(join(dir, "all.jsonl"), 0o644);
+
+		// Act
+		await appendLine(dir, ["all.jsonl"], event({}));
+
+		// Assert
+		expect(await modeOf(join(dir, "all.jsonl"))).toBe(0o600);
+	});
+
+	it("should tighten every file made before rly made them private when it tidies", async () => {
+		// Arrange
+		const dir = await mkdtemp(join(tmpdir(), "rly-modes-"));
+		await mkdir(join(dir, "cutenode/nodevu"), { recursive: true });
+		await writeFile(join(dir, "cutenode/nodevu/pr-1.jsonl"), "{}\n");
+		await chmod(join(dir, "cutenode/nodevu/pr-1.jsonl"), 0o644);
+
+		// Act
+		await tidy(dir, Date.now());
+
+		// Assert
+		expect(await modeOf(join(dir, "cutenode/nodevu/pr-1.jsonl"))).toBe(0o600);
 	});
 });
 

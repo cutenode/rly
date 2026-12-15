@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { check, lock } from "proper-lockfile";
 import * as v from "valibot";
 import type { Connection, Dirs } from "./config.ts";
 import { CliError } from "./errors.ts";
+import { privateDirMode, writePrivate } from "./private.ts";
 
 /** What a running mirror tells tail and wait, in `<state>/mirror.json`. */
 const mirrorStateSchema = v.object({
@@ -47,11 +48,8 @@ export async function readMirrorState(dirs: Dirs): Promise<MirrorState | undefin
 	}
 }
 
-/** Written to a temp file and renamed, so readers never see half of it. */
 export async function writeMirrorState(dirs: Dirs, state: MirrorState): Promise<void> {
-	const file = stateFile(dirs);
-	await writeFile(`${file}.tmp`, JSON.stringify(state));
-	await rename(`${file}.tmp`, file);
+	await writePrivate(stateFile(dirs), JSON.stringify(state));
 }
 
 /** The mirror serving this hub and token on this machine, if one is running. */
@@ -75,7 +73,7 @@ export async function lockMirror(
 	dirs: Dirs,
 	onLost: (error: Error) => void,
 ): Promise<() => Promise<void>> {
-	await mkdir(dirs.state, { recursive: true });
+	await mkdir(dirs.state, { recursive: true, mode: privateDirMode });
 	try {
 		return await lock(dirs.state, { ...lockOptions(dirs), update: 2_000, onCompromised: onLost });
 	} catch (error) {

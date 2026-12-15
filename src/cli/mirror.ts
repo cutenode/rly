@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { appendFile, chmod, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { EventSummary } from "../events/summary.ts";
 import type { Line, Resumed } from "./lines.ts";
+import { appendPrivate, privateDirMode, privateFileMode } from "./private.ts";
 
 /** Mirror files idle this long are deleted, like the hub's retention. */
 export const maxIdleMs = 7 * 24 * 60 * 60 * 1000;
@@ -75,8 +76,8 @@ export async function appendLine(dir: string, files: string[], line: Line): Prom
 	if (!paths.every((path) => path.startsWith(root + sep))) return false;
 	const text = `${JSON.stringify(line)}\n`;
 	for (const path of paths) {
-		await mkdir(dirname(path), { recursive: true });
-		await appendFile(path, text);
+		await mkdir(dirname(path), { recursive: true, mode: privateDirMode });
+		await appendPrivate(path, text);
 	}
 	return true;
 }
@@ -94,7 +95,8 @@ export async function resumedTargets(dir: string, resumed: Resumed): Promise<str
 
 /**
  * Deletes PR and branch files idle past the hub's retention, rotates big all.jsonl files,
- * and ends a line a crash left half-written, so the next line doesn't join it.
+ * and ends a line a crash left half-written, so the next line doesn't join it. Files from
+ * before rly made them private are tightened first, so a rotated one stays private too.
  */
 export async function tidy(
 	dir: string,
@@ -104,6 +106,7 @@ export async function tidy(
 	let rotated = 0;
 	for (const file of await jsonlFiles(dir)) {
 		const path = join(dir, file);
+		await chmod(path, privateFileMode);
 		const info = await stat(path);
 		await endLastLine(path, info.size);
 		if (isAllFile(file)) {

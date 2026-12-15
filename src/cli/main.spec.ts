@@ -1,4 +1,5 @@
 import {
+	chmod,
 	mkdir,
 	mkdtemp,
 	readdir,
@@ -13,6 +14,7 @@ import { join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { goodToken, startFakeHub, type FakeHub } from "../../test/fake-hub.ts";
+import { modeOf, modesApply } from "../../test/modes.ts";
 import { run } from "./main.ts";
 import { hashToken, lockMirror, writeMirrorState } from "./state.ts";
 
@@ -410,7 +412,49 @@ describe("rly mirror", () => {
 	});
 });
 
+describe.runIf(modesApply)("private state", () => {
+	it("should tighten a state folder made before rly made it private, on any command", async () => {
+		// Arrange
+		await mkdir(join(home, "state/rly"), { recursive: true });
+		await chmod(join(home, "state/rly"), 0o755);
+
+		// Act
+		await cli(["--help"]).done;
+
+		// Assert
+		expect(await modeOf(join(home, "state/rly"))).toBe(0o700);
+	});
+
+	it("should keep mirror.json and a --dir made before private", async () => {
+		// Arrange
+		const dir = join(home, "elsewhere");
+		await mkdir(dir);
+		await chmod(dir, 0o755);
+
+		// Act
+		const mirror = cli(["mirror", "--dir", dir]);
+		await until(() => hub.connections.length === 1);
+		mirror.stop();
+		await mirror.done;
+
+		// Assert
+		expect(await modeOf(dir)).toBe(0o700);
+		expect(await modeOf(join(home, "state/rly/mirror.json"))).toBe(0o600);
+	});
+});
+
 describe("errors", () => {
+	it("should still run when its state folder can't be made", async () => {
+		// Arrange
+		await writeFile(join(home, "state"), "a file, not a folder");
+
+		// Act
+		const result = await cli(["--help"]).done;
+
+		// Assert
+		expect(result.code).toBe(0);
+	});
+
 	it("should exit 1 when stopped before a match", async () => {
 		// Arrange
 		const waiting = cli(["wait", "--pr", "1"]);
