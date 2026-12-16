@@ -1,0 +1,19 @@
+# oxc's packages (oxlint, oxfmt and the rest) only, checked daily and grouped into one pull request.
+# The cooldown matches pnpm's minimumReleaseAge, which won't install a release younger than 3 days.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    allow:
+      - dependency-name: "oxc*"
+      - dependency-name: "@oxc-*/*"
+      - dependency-name: "oxlint*"
+      - dependency-name: "@oxlint/*"
+      - dependency-name: "oxfmt*"
+    groups:
+      oxc:
+        patterns: ["*"]

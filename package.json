@@ -49,8 +49,8 @@
 		"fast-check": "^4.11.0",
 		"jsonc-parser": "^3.3.1",
 		"miniflare": "5.20261201.0-beta",
-		"oxfmt": "^0.81.0",
-		"oxlint": "^1.96.0",
+		"oxfmt": "^0.82.0",
+		"oxlint": "^1.97.0",
 		"typescript": "^7.0.2",
 		"vitest": "^5.1.2",
 		"wrangler": "^4.171.0"
