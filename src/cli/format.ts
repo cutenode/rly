@@ -1,5 +1,14 @@
 import { isResumed, type Line } from "./lines.ts";
 
+// Unicode's Cc: C0 and C1 controls, DEL and newlines. Names and URLs come from GitHub through
+// the hub, so one could carry a terminal escape or a line that looks like another event.
+const controls = /\p{Cc}/gu;
+
+/** Drops control characters from text bound for a terminal. Every text formatter ends here. */
+export function plain(text: string): string {
+	return text.replace(controls, "");
+}
+
 /** One readable line per event, for people. Agents should pass --json. */
 export function formatLine(line: Line): string {
 	if (isResumed(line)) {
@@ -21,5 +30,5 @@ export function formatLine(line: Line): string {
 		line.conclusion ?? line.status,
 		line.url,
 	];
-	return parts.filter((part) => part !== undefined && part !== "").join(" ");
+	return plain(parts.filter((part) => part !== undefined && part !== "").join(" "));
 }

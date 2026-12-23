@@ -63,7 +63,7 @@ describe("summarize", () => {
 		});
 	});
 
-	it("should take a workflow run's pull requests and run id", () => {
+	it("should take a workflow run's pull requests, run id and workflow file", () => {
 		// Arrange
 		const { kind, payload } = fixtures["workflow_run.completed"];
 		const intoThisRepo = { ...payload, repository: { ...payload.repository, id: 186853002 } };
@@ -77,6 +77,7 @@ describe("summarize", () => {
 			id: 289782451,
 			conclusion: "success",
 			branch: "master",
+			workflow: ".github/workflows/test.yml",
 		});
 		expect(summary).not.toHaveProperty("name");
 	});
@@ -90,6 +91,17 @@ describe("summarize", () => {
 
 		// Assert
 		expect(summary.prs).toEqual([]);
+	});
+
+	it("should give a review its reviewer's standing in the repo", () => {
+		// Arrange
+		const { kind, payload } = fixtures["pull_request_review.submitted"];
+
+		// Act
+		const summary = summarize(kind, payload);
+
+		// Assert
+		expect(summary).toMatchObject({ status: "commented", association: "OWNER" });
 	});
 
 	it("should give a workflow job its workflow name and branch but no pull request", () => {

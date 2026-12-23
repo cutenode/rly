@@ -26,6 +26,10 @@ export interface EventSummary {
 	author?: string;
 	/** Set when a pull request comes from another repo, like a fork. */
 	fork?: boolean;
+	/** The reviewer's standing in the repo, GitHub's author_association, like `MEMBER`. Only on pull_request_review events. */
+	association?: string;
+	/** The workflow file a run comes from, like `.github/workflows/ci.yml`. Only on workflow_run events. */
+	workflow?: string;
 	/** A title, a check or workflow name, or a tag. */
 	name?: string;
 	/** The id of the run, job, check, review or hook the event is about. */

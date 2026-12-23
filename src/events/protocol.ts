@@ -88,6 +88,8 @@ export const eventSummarySchema: v.GenericSchema<EventSummary> = v.object({
 	base: v.optional(v.string()),
 	author: v.optional(v.string()),
 	fork: v.optional(v.boolean()),
+	association: v.optional(v.string()),
+	workflow: v.optional(v.string()),
 	name: v.optional(v.string()),
 	id: v.optional(v.number()),
 	status: v.optional(v.string()),

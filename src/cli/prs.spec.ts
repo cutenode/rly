@@ -130,12 +130,20 @@ describe("rly mirror and the store", () => {
 			kind: "workflow_run",
 			prs: [],
 			name: "CI",
+			workflow: ".github/workflows/ci.yml",
 			sha: "aaa",
 			status: "completed",
 			conclusion: "failure",
 			url: "https://run/1",
 		});
-		hub.push({ kind: "workflow_run", prs: [], name: "Docs", sha: "aaa", status: "queued" });
+		// A name off the wire can carry a bell or a line break, which the text drops.
+		hub.push({
+			kind: "workflow_run",
+			prs: [],
+			name: "Docs\u0007\r\n",
+			sha: "aaa",
+			status: "queued",
+		});
 		hub.push({ kind: "check_run", prs: [874], name: "lint", conclusion: "failure" });
 		await until(async () => (await pr("cutenode/nodevu#874"))?.ci?.checks.length === 2);
 		const text = await cli(["pr", "cutenode/nodevu#874"]).done;

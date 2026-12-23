@@ -3,13 +3,15 @@ export type PrState = "open" | "merged" | "closed";
 
 export const prStates: readonly PrState[] = ["open", "merged", "closed"];
 
-/** What the reviews add up to: the latest approval or change request of each reviewer. */
+/** What the reviews add up to: the latest approval or change request of each owner, member or collaborator. */
 export type ReviewDecision = "approved" | "changes_requested";
 
-/** One workflow run, or another app's check suite, on a commit. The latest of each name wins. */
+/** One workflow run, or another app's check suite, on a commit. The latest of each workflow file or app wins. */
 export interface CheckView {
 	kind: "workflow_run" | "check_suite";
 	name: string;
+	/** The workflow file, for a workflow run from a hub that sends it. */
+	workflow: string | null;
 	status: string | null;
 	conclusion: string | null;
 	url: string | null;

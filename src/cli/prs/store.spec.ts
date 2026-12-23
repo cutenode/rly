@@ -159,8 +159,22 @@ describe("pull requests", () => {
 	});
 });
 
-function review(actor: string, status: string, id: number, action = "submitted"): EventSummary {
-	return event({ kind: "pull_request_review", action, actor, status, id });
+function review(
+	actor: string,
+	status: string,
+	id: number,
+	action = "submitted",
+	// Null for a hub from before reviews carried standing.
+	association: string | null = "MEMBER",
+): EventSummary {
+	return event({
+		kind: "pull_request_review",
+		action,
+		actor,
+		status,
+		id,
+		association: association ?? undefined,
+	});
 }
 
 describe("review decision", () => {
@@ -205,10 +219,37 @@ describe("review decision", () => {
 		// Assert
 		expect(getPr(db, "cutenode/nodevu", 874)?.reviewDecision).toBe("approved");
 	});
+
+	it("should count only owners, members and collaborators, and no review without standing", () => {
+		// Arrange
+		fold(db, opened());
+		const decisions = () => getPr(db, "cutenode/nodevu", 874)?.reviewDecision;
+
+		// Act
+		const steps = [
+			(fold(db, review("drive-by", "approved", 1, "submitted", "CONTRIBUTOR")), decisions()),
+			(fold(db, review("old-hub", "approved", 2, "submitted", null)), decisions()),
+			(fold(db, review("owner", "approved", 3, "submitted", "OWNER")), decisions()),
+			(fold(db, review("drive-by", "changes_requested", 4, "submitted", "NONE")), decisions()),
+			(fold(db, review("helper", "changes_requested", 5, "submitted", "COLLABORATOR")),
+			decisions()),
+		];
+
+		// Assert
+		expect(steps).toEqual([null, null, "approved", "approved", "changes_requested"]);
+	});
 });
 
+/** A run of the workflow file named after it, as current hubs send it. */
 function run(fields: Partial<EventSummary>): EventSummary {
-	return event({ kind: "workflow_run", prs: [], name: "CI", sha: "aaa", ...fields });
+	const name = fields.name ?? "CI";
+	const workflow = `.github/workflows/${name.toLowerCase()}.yml`;
+	return event({ kind: "workflow_run", prs: [], name, sha: "aaa", workflow, ...fields });
+}
+
+/** A run from a hub that sends no workflow file. */
+function oldHub(fields: Partial<EventSummary>): EventSummary {
+	return run({ workflow: undefined, ...fields });
 }
 
 describe("CI", () => {
@@ -294,6 +335,44 @@ describe("CI", () => {
 		// Assert
 		expect(getPr(db, "cutenode/nodevu", 874)?.ci?.state).toBe("success");
 	});
+
+	it("should keep two workflows that share a name apart, so a pass can't hide a failure", () => {
+		// Arrange
+		fold(db, opened());
+
+		// Act
+		fold(
+			db,
+			run({ workflow: ".github/workflows/a.yml", status: "completed", conclusion: "failure" }),
+		);
+		fold(
+			db,
+			run({ workflow: ".github/workflows/b.yml", status: "completed", conclusion: "success" }),
+		);
+		const ci = getPr(db, "cutenode/nodevu", 874)?.ci;
+
+		// Assert
+		expect(ci?.state).toBe("failure");
+		expect(ci?.checks.map((check) => check.workflow)).toEqual([
+			".github/workflows/a.yml",
+			".github/workflows/b.yml",
+		]);
+	});
+
+	it("should keep each run apart when the hub sends no workflow file, so any failure counts", () => {
+		// Arrange
+		fold(db, opened());
+
+		// Act
+		fold(db, oldHub({ id: 1, status: "completed", conclusion: "failure" }));
+		fold(db, oldHub({ id: 2, status: "completed", conclusion: "success" }));
+		const twoRuns = getPr(db, "cutenode/nodevu", 874)?.ci;
+		fold(db, oldHub({ id: 1, status: "completed", conclusion: "success" }));
+
+		// Assert
+		expect([twoRuns?.state, twoRuns?.checks.length]).toEqual(["failure", 2]);
+		expect(getPr(db, "cutenode/nodevu", 874)?.ci?.state).toBe("success");
+	});
 });
 
 describe("merge queue", () => {
@@ -335,7 +414,6 @@ describe("merge queue", () => {
 describe("prune", () => {
 	it("should drop long-closed pull requests and old checks no open one points at", () => {
 		// Arrange
-		const now = Date.UTC(2026, 11, 1) + keepClosedMs + 60_000;
 		fold(db, opened({ prs: [1], sha: "open-head" }));
 		fold(db, opened({ prs: [2], status: "merged" }));
 		fold(
@@ -354,6 +432,8 @@ describe("prune", () => {
 			event({ kind: "workflow_run", prs: [], name: "CI", sha: "open-head", status: "queued" }),
 		);
 		fold(db, event({ kind: "workflow_run", prs: [], name: "CI", sha: "gone", status: "queued" }));
+		// Times come from a counter the other tests move, so count from the last event.
+		const now = Date.parse(event({ kind: "ping" }).at) + keepClosedMs;
 
 		// Act
 		const dropped = prune(db, now);
@@ -469,13 +549,14 @@ describe("sparse events", () => {
 });
 
 describe("formatPr", () => {
-	it("should print the state, CI, reviews and queue that are known", () => {
+	it("should print the state, CI, reviews and queue that are known, without control characters", () => {
 		// Arrange
 		fold(db, opened());
 		fold(db, review("a", "approved", 1));
 		fold(db, event({ kind: "merge_group", action: "checks_requested", sha: "qqq" }));
 		const bare = { ...opened(), prs: [5], name: undefined, branch: undefined };
 		fold(db, bare);
+		fold(db, opened({ prs: [6], branch: "bnb/x\u001b[0m", name: "a\u0085b" }));
 
 		// Act
 		const lines = listPrs(db, { repos: [], states: [] }).map(formatPr);
@@ -483,6 +564,7 @@ describe("formatPr", () => {
 		// Assert
 		expect(lines).toEqual([
 			"cutenode/nodevu#5 open",
+			'cutenode/nodevu#6 open bnb/x[0m "ab"',
 			'cutenode/nodevu#874 open approved queue queued bnb/fix "fix the thing"',
 		]);
 	});

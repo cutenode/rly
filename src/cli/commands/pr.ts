@@ -1,5 +1,6 @@
 import { defineCommand } from "../command.ts";
 import { CliError, exitCodes } from "../errors.ts";
+import { plain } from "../format.ts";
 import { openStore } from "../prs/db.ts";
 import { formatPr } from "../prs/format.ts";
 import { getPr } from "../prs/query.ts";
@@ -25,7 +26,9 @@ export default defineCommand({
 			}
 			const checks = (pr.ci?.checks ?? [])
 				.map((check) =>
-					`  ${check.name} ${check.conclusion ?? check.status ?? ""} ${check.url ?? ""}`.trimEnd(),
+					plain(
+						`  ${check.name} ${check.conclusion ?? check.status ?? ""} ${check.url ?? ""}`,
+					).trimEnd(),
 				)
 				.join("\n");
 			context.output(pr, `${formatPr(pr)}\n${checks && `${checks}\n`}`);
