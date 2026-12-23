@@ -240,16 +240,15 @@ describe("review decision", () => {
 	});
 });
 
-/** A run of the workflow file named after it, as current hubs send it. */
+/**
+ * One run of the workflow file named after it. Each name keeps one run id unless a test
+ * gives its own, so later events read as the same run moving on.
+ */
 function run(fields: Partial<EventSummary>): EventSummary {
 	const name = fields.name ?? "CI";
 	const workflow = `.github/workflows/${name.toLowerCase()}.yml`;
-	return event({ kind: "workflow_run", prs: [], name, sha: "aaa", workflow, ...fields });
-}
-
-/** A run from a hub that sends no workflow file. */
-function oldHub(fields: Partial<EventSummary>): EventSummary {
-	return run({ workflow: undefined, ...fields });
+	const id = name.length;
+	return event({ kind: "workflow_run", prs: [], name, sha: "aaa", workflow, id, ...fields });
 }
 
 describe("CI", () => {
@@ -343,11 +342,21 @@ describe("CI", () => {
 		// Act
 		fold(
 			db,
-			run({ workflow: ".github/workflows/a.yml", status: "completed", conclusion: "failure" }),
+			run({
+				id: 1,
+				workflow: ".github/workflows/a.yml",
+				status: "completed",
+				conclusion: "failure",
+			}),
 		);
 		fold(
 			db,
-			run({ workflow: ".github/workflows/b.yml", status: "completed", conclusion: "success" }),
+			run({
+				id: 2,
+				workflow: ".github/workflows/b.yml",
+				status: "completed",
+				conclusion: "success",
+			}),
 		);
 		const ci = getPr(db, "cutenode/nodevu", 874)?.ci;
 
@@ -359,19 +368,21 @@ describe("CI", () => {
 		]);
 	});
 
-	it("should keep each run apart when the hub sends no workflow file, so any failure counts", () => {
+	it("should keep every run of one workflow file apart, so a push pass can't hide a PR failure", () => {
 		// Arrange
 		fold(db, opened());
+		const ci = () => getPr(db, "cutenode/nodevu", 874)?.ci;
 
-		// Act
-		fold(db, oldHub({ id: 1, status: "completed", conclusion: "failure" }));
-		fold(db, oldHub({ id: 2, status: "completed", conclusion: "success" }));
-		const twoRuns = getPr(db, "cutenode/nodevu", 874)?.ci;
-		fold(db, oldHub({ id: 1, status: "completed", conclusion: "success" }));
+		// Act: a pull_request run fails, then a push run of the same file passes.
+		fold(db, run({ id: 10, status: "completed", conclusion: "failure" }));
+		fold(db, run({ id: 11, status: "completed", conclusion: "success" }));
+		const both = ci();
+		// Re-running keeps the run id, so the re-run replaces its own failed attempt.
+		fold(db, run({ id: 10, status: "completed", conclusion: "success" }));
 
 		// Assert
-		expect([twoRuns?.state, twoRuns?.checks.length]).toEqual(["failure", 2]);
-		expect(getPr(db, "cutenode/nodevu", 874)?.ci?.state).toBe("success");
+		expect([both?.state, both?.checks.length]).toEqual(["failure", 2]);
+		expect(ci()?.state).toBe("success");
 	});
 });
 

@@ -113,7 +113,7 @@ It goes to every `all.jsonl`, after the events from the gap. If `missed` (events
 
 ### Pull request state
 
-Mirror also folds `pull_request`, `pull_request_review`, `workflow_run`, `check_suite` and `merge_group` events into `~/.local/state/rly/prs.db` (SQLite, readable only by you), so agents read pull requests from there instead of asking GitHub. One row per pull request holds its title, author, branch, base, head, state, merge time, review decision and merge queue status. Each workflow file's latest run is kept per commit, and `rly pr` and `rly prs` show the ones on the current head. Only owners, members and collaborators count toward the review decision. Text output drops control characters from names and URLs.
+Mirror also folds `pull_request`, `pull_request_review`, `workflow_run`, `check_suite` and `merge_group` events into `~/.local/state/rly/prs.db` (SQLite, readable only by you), so agents read pull requests from there instead of asking GitHub. One row per pull request holds its title, author, branch, base, head, state, merge time, review decision and merge queue status. Every workflow run and check suite is kept per commit, a re-run replacing its earlier attempt, and `rly pr` and `rly prs` show the ones on the current head. Only owners, members and collaborators count toward the review decision. Text output drops control characters from names and URLs.
 
 - On its first start, mirror folds the events already in `all.jsonl.1` and `all.jsonl`.
 - After a `resumed` line with `missed` or `reset`, the store can be behind: events in the gap never reached it.
