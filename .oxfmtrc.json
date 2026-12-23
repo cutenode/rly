@@ -4,6 +4,8 @@
 		"*.md",
 		"test/fixtures/**",
 		"src/hub/worker-configuration.d.ts",
-		"src/events/kinds/index.ts"
+		"src/events/kinds/index.ts",
+		"src/cli/commands/index.ts",
+		"src/cli/prs/migrations/index.ts"
 	]
 }

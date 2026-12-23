@@ -21,10 +21,29 @@ describe("summarize", () => {
 			actor: "Codertocat",
 			sha: "ec26c3e57ca3a959ca5aad62de7213c562f8c821",
 			branch: "changes",
+			base: "master",
+			author: "Codertocat",
 			name: "Update the README with new information.",
 			status: "open",
 			url: "https://github.com/Codertocat/Hello-World/pull/2",
 		});
+	});
+
+	it("should mark a pull request from a fork, or from a fork since deleted", () => {
+		// Arrange
+		const { kind, payload } = fixtures["pull_request.opened"];
+		const { head } = payload.pull_request;
+		const fromFork = (repo: unknown) => ({
+			...payload,
+			pull_request: { ...payload.pull_request, head: { ...head, repo } },
+		});
+
+		// Act
+		const forked = summarize(kind, fromFork({ ...head.repo, full_name: "someone/Hello-World" }));
+		const deleted = summarize(kind, fromFork(null));
+
+		// Assert
+		expect([forked.fork, deleted.fork]).toEqual([true, true]);
 	});
 
 	it("should name the failed check run and its pull request", () => {

@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { createLogger } from "evlog";
+import type { EventSummary } from "../../events/summary.ts";
 import { subscribe } from "../client.ts";
 import { defineCommand } from "../command.ts";
 import { CliError, exitCodes } from "../errors.ts";
@@ -15,6 +16,9 @@ import {
 	waitForRoom,
 } from "../mirror.ts";
 import { makePrivateDir } from "../private.ts";
+import { backfill } from "../prs/backfill.ts";
+import { openStore } from "../prs/db.ts";
+import { fold, foldedKinds, prune } from "../prs/fold.ts";
 import { hashToken, lockMirror, readMirrorState, writeMirrorState } from "../state.ts";
 
 const tidyEveryMs = 60 * 60 * 1000;
@@ -43,6 +47,19 @@ export default defineCommand<{ dir?: string; since?: string }>({
 		const signal = AbortSignal.any([io.signal, lost.signal]);
 		const dir = resolve(flags.dir ?? join(dirs.state, "events"));
 		const using = io.disk ?? disk;
+		const db = await openStore(dirs);
+		// tail and wait read the files, so a store that fails for any reason but a full disk
+		// gets logged and left behind rather than stopping the mirror.
+		const store = (event: EventSummary) => {
+			if (!foldedKinds.has(event.kind)) return;
+			try {
+				const transition = fold(db, event);
+				if (transition) log({ transition, seq: event.seq });
+			} catch (error) {
+				if (isDiskFull(error)) throw error;
+				log({ storeFailed: String(error), seq: event.seq });
+			}
+		};
 		const saved = await readMirrorState(dirs);
 		const sameHub =
 			saved?.hub === connection.hub && saved.tokenHash === hashToken(connection.token);
@@ -56,11 +73,14 @@ export default defineCommand<{ dir?: string; since?: string }>({
 				...(seq === undefined ? {} : { seq }),
 				...(hubId === undefined ? {} : { hubId }),
 			});
+		// Pruning the store rides along, so a failure there is logged like one in the files.
 		const tidyNow = () =>
-			tidy(dir, Date.now()).then(
-				(result) => log({ tidy: result, dir }),
-				(error: unknown) => log({ tidyFailed: String(error), dir }),
-			);
+			tidy(dir, Date.now())
+				.then((result) => ({ ...result, storeRows: prune(db, Date.now()) }))
+				.then(
+					(result) => log({ tidy: result, dir }),
+					(error: unknown) => log({ tidyFailed: String(error), dir }),
+				);
 		const timer = setInterval(() => void tidyNow(), tidyEveryMs);
 		const follow = async () => {
 			await save();
@@ -70,6 +90,8 @@ export default defineCommand<{ dir?: string; since?: string }>({
 					if (!files || !(await appendLine(dir, files, item.event, using))) {
 						// Never write outside the events folder, whatever the hub sends.
 						log({ dropped: item.event, why: "its repo, org, PR or branch can't be a safe path" });
+					} else {
+						store(item.event);
 					}
 					seq = item.event.seq;
 					await save();
@@ -97,6 +119,8 @@ export default defineCommand<{ dir?: string; since?: string }>({
 		try {
 			await makePrivateDir(dir);
 			await tidyNow();
+			const backfilled = await backfill(db, dir);
+			if (backfilled !== undefined) log({ backfilled, dir });
 			while (!signal.aborted) {
 				try {
 					await follow();
@@ -115,6 +139,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 			}
 		} finally {
 			clearInterval(timer);
+			db.close();
 			await release().catch(() => undefined);
 		}
 		if (lost.signal.aborted && !io.signal.aborted) {
