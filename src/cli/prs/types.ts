@@ -46,8 +46,19 @@ export interface PrView {
 	queue: { status: string; sha: string | null; ci: CiView | null } | null;
 	/** Checks on the current head. */
 	ci: CiView | null;
+	/** Who's on it and why, from `rly link`. */
+	link: PrLink | null;
+	/** The local worktree on its branch, in the checkout config's `local` names for its repo. */
+	worktree: string | null;
 	/** When the store last heard about this pull request. */
 	updatedAt: string;
+}
+
+/** A label `rly link` keeps with a pull request. */
+export interface PrLink {
+	/** Who's working on it, like a session name. */
+	owner: string | null;
+	note: string | null;
 }
 
 /** A pull request's state changing, as an event or a sync found it. */

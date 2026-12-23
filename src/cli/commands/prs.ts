@@ -5,6 +5,7 @@ import { openStore } from "../prs/db.ts";
 import { formatPr } from "../prs/format.ts";
 import { listPrs } from "../prs/query.ts";
 import { warnIfStale } from "../prs/stale.ts";
+import { withWorktrees } from "../prs/worktrees.ts";
 import { prStates, type PrState } from "../prs/types.ts";
 
 export default defineCommand<{ repo?: string[]; state?: string[] }>({
@@ -23,7 +24,7 @@ export default defineCommand<{ repo?: string[]; state?: string[] }>({
 		const db = await openStore(context.dirs);
 		try {
 			await warnIfStale(context);
-			const prs = listPrs(db, { repos: flags.repo ?? [], states });
+			const prs = await withWorktrees(context, listPrs(db, { repos: flags.repo ?? [], states }));
 			context.output(prs, prs.map((pr) => `${formatPr(pr)}\n`).join(""));
 		} finally {
 			db.close();

@@ -120,15 +120,17 @@ The mirror also folds pull request, review, workflow run, check suite and merge 
 ```sh
 rly prs --json                              # open ones. --state merged,closed or all, --repo owner/*
 rly pr owner/name#874 --json                # one, with CI on its current head
+rly link owner/name#874 --owner <session> --note "waiting on review"   # label it. "" clears
 ```
 
 ```json
-{"repo":"owner/name","number":874,"title":"…","author":"bnb","branch":"bnb/fix","base":"main","head":"<sha>","fork":false,"state":"open","mergedAt":null,"url":"…","reviewDecision":"approved","queue":null,"ci":{"sha":"<sha>","state":"failure","checks":[{"kind":"workflow_run","name":"CI","workflow":".github/workflows/ci.yml","status":"completed","conclusion":"failure","url":"…","at":"…"}]},"updatedAt":"…"}
+{"repo":"owner/name","number":874,"title":"…","author":"bnb","branch":"bnb/fix","base":"main","head":"<sha>","fork":false,"state":"open","mergedAt":null,"url":"…","reviewDecision":"approved","queue":null,"link":{"owner":"<session>","note":null},"worktree":"/path/to/worktree","ci":{"sha":"<sha>","state":"failure","checks":[{"kind":"workflow_run","name":"CI","workflow":".github/workflows/ci.yml","status":"completed","conclusion":"failure","url":"…","at":"…"}]},"updatedAt":"…"}
 ```
 
 - `state` is `open`, `merged` or `closed`. `ci.state` is `success`, `failure`, `pending`, or null before any check reports. Every run on the head counts, a re-run replacing its earlier attempt, so a passing run never hides a failing one. GitHub Actions' check suites are left out, since its workflow runs say the same.
 - `reviewDecision` is the latest approval or change request of each owner, member or collaborator (`association`). Anyone else's review, and any from a hub that sends no association, counts for nothing: `changes_requested` wins, then `approved`, else null. An org member counts even without write access, and branch protection's required reviews aren't known.
 - `queue` shows the merge queue: `queued` with the queue commit's CI, or why it left (`merged`, `dequeued`, `invalidated`).
+- `link` is what `rly link` set, or null. `worktree` is the local worktree on the pull request's branch, when config.json's `local` names a checkout for its repo, like `{"local":{"owner/name":"~/src/name"}}`. Forks never get one.
 - When no mirror is running, both print a `stale` warning on stderr.
 - `rly sync --json` rereads the hooked repos' open pull requests from GitHub through `gh`. The mirror runs it on its own when the hub dropped events it hadn't read, so you rarely need to. A pull request missing from the store either closed over 30 days ago or opened before the mirror first ran: `rly sync` finds the open ones.
 

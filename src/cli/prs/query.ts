@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { repoMatches } from "../../events/filter.ts";
+import { CliError } from "../errors.ts";
+import { getLink } from "./links.ts";
+import type { PrRef } from "./ref.ts";
 import type { CheckView, CiState, CiView, PrState, PrView, ReviewDecision } from "./types.ts";
 
 interface PrRow {
@@ -62,6 +65,9 @@ function view(db: DatabaseSync, row: PrRow): PrView {
 				? null
 				: { status: row.queue_status, sha: row.queue_sha, ci: ci(db, row.repo, row.queue_sha) },
 		ci: ci(db, row.repo, row.head),
+		link: getLink(db, row.repo, row.number),
+		// Only a caller that can run git fills this in, with attachWorktrees.
+		worktree: null,
 		updatedAt: row.updated_at,
 	};
 }
@@ -113,4 +119,14 @@ function ciState(checks: readonly CheckView[]): CiState | null {
 	if (checks.length === 0) return null;
 	if (checks.some((check) => failing.has(check.conclusion ?? ""))) return "failure";
 	return checks.every((check) => check.status === "completed") ? "success" : "pending";
+}
+
+/** getPr for a command: a pull request missing from the store is an error saying why. */
+export function requirePr(db: DatabaseSync, ref: PrRef): PrView {
+	const pr = getPr(db, ref.repo, ref.number);
+	if (pr) return pr;
+	throw new CliError(`no ${ref.repo}#${ref.number} in the store`, {
+		why: "No event for it reached the mirror, or it closed over 30 days ago",
+		fix: "Run `rly sync` to read open pull requests from GitHub",
+	});
 }
