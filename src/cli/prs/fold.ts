@@ -30,9 +30,11 @@ export function fold(db: DatabaseSync, event: EventSummary): Transition | undefi
 		case "pull_request_review":
 			if (number !== undefined && event.id !== undefined && event.status !== undefined) {
 				db.prepare(
-					`INSERT INTO reviews (repo, id, number, reviewer, state, at) VALUES (?, ?, ?, ?, ?, ?)
+					`INSERT INTO reviews (repo, id, number, reviewer, association, state, at)
+					VALUES (?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT (repo, id) DO UPDATE SET state = excluded.state, at = excluded.at,
-						reviewer = COALESCE(reviewer, excluded.reviewer)
+						reviewer = COALESCE(reviewer, excluded.reviewer),
+						association = COALESCE(excluded.association, association)
 					WHERE excluded.at >= reviews.at`,
 				).run(
 					repo,
@@ -40,6 +42,7 @@ export function fold(db: DatabaseSync, event: EventSummary): Transition | undefi
 					number,
 					// Whoever dismisses a review isn't its reviewer.
 					event.action === "dismissed" ? null : (event.actor ?? null),
+					event.association ?? null,
 					event.status,
 					event.at,
 				);
@@ -50,9 +53,9 @@ export function fold(db: DatabaseSync, event: EventSummary): Transition | undefi
 			if (event.sha === undefined || event.name === undefined) return undefined;
 			if (event.kind === "check_suite" && event.name === actionsApp) return undefined;
 			db.prepare(
-				`INSERT INTO checks (repo, sha, kind, name, id, status, conclusion, url, at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (repo, sha, kind, name) DO UPDATE SET id = excluded.id,
+				`INSERT INTO checks (repo, sha, kind, key, name, workflow, id, status, conclusion, url, at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (repo, sha, kind, key) DO UPDATE SET name = excluded.name, id = excluded.id,
 					status = excluded.status, conclusion = excluded.conclusion, url = excluded.url,
 					at = excluded.at
 				WHERE excluded.at >= checks.at`,
@@ -60,7 +63,9 @@ export function fold(db: DatabaseSync, event: EventSummary): Transition | undefi
 				repo,
 				event.sha,
 				event.kind,
+				checkKey(event),
 				event.name,
+				event.workflow ?? null,
 				event.id ?? null,
 				event.status ?? null,
 				event.conclusion ?? null,
@@ -81,6 +86,18 @@ export function fold(db: DatabaseSync, event: EventSummary): Transition | undefi
 		default:
 			return undefined;
 	}
+}
+
+/**
+ * Which earlier check this one replaces: a rerun of the same workflow file, or the same app's
+ * suite. Two workflows can share a name, so a name alone could let a pass hide a failure.
+ * Hubs from before workflows were summarized send no file, so each of their runs keeps its
+ * own row, and a failed one stays failing.
+ */
+function checkKey(event: EventSummary): string {
+	if (event.kind === "check_suite") return `app:${event.name}`;
+	if (event.workflow !== undefined) return `file:${event.workflow}`;
+	return event.id === undefined ? `name:${event.name}` : `run:${event.id}`;
 }
 
 function foldPullRequest(

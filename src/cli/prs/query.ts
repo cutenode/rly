@@ -68,7 +68,9 @@ function view(db: DatabaseSync, row: PrRow): PrView {
 
 /**
  * Like GitHub's: each reviewer's latest approval or change request counts, a dismissal
- * takes theirs back, and comments change nothing.
+ * takes theirs back, and comments change nothing. Only owners, members and collaborators
+ * count, since anyone can approve on GitHub. Reviews from hubs that didn't send standing
+ * count for nothing.
  */
 function reviewDecision(db: DatabaseSync, row: PrRow): ReviewDecision | null {
 	const latest = db
@@ -77,6 +79,7 @@ function reviewDecision(db: DatabaseSync, row: PrRow): ReviewDecision | null {
 				SELECT state, ROW_NUMBER() OVER (PARTITION BY reviewer ORDER BY at DESC, id DESC) AS rank
 				FROM reviews
 				WHERE repo = ? AND number = ? AND reviewer IS NOT NULL
+					AND association IN ('OWNER', 'MEMBER', 'COLLABORATOR')
 					AND state IN ('approved', 'changes_requested', 'dismissed')
 			) WHERE rank = 1`,
 		)
@@ -99,8 +102,8 @@ function ci(db: DatabaseSync, repo: string, sha: string | null): CiView | null {
 	if (sha === null) return null;
 	const checks = db
 		.prepare(
-			`SELECT kind, name, status, conclusion, url, at FROM checks
-			WHERE repo = ? AND sha = ? ORDER BY kind DESC, name`,
+			`SELECT kind, name, workflow, status, conclusion, url, at FROM checks
+			WHERE repo = ? AND sha = ? ORDER BY kind DESC, name, workflow, id`,
 		)
 		.all(repo, sha) as unknown as CheckView[];
 	return { sha, state: ciState(checks), checks };

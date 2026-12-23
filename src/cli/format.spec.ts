@@ -24,6 +24,26 @@ describe("formatLine", () => {
 		expect(text).toBe('#3 cutenode/rly issues.opened issue 12 "Docs"');
 	});
 
+	it("should drop control characters a branch or URL off the wire could carry", () => {
+		// Arrange
+		const line = {
+			seq: 4,
+			at: "",
+			delivery: "d",
+			kind: "push",
+			repo: "cutenode/rly",
+			prs: [],
+			branch: "main\u001b]0;pwned\u0007",
+			url: "https://x\r\n#5 cutenode/rly push\u009b2J",
+		};
+
+		// Act
+		const text = formatLine(line);
+
+		// Assert
+		expect(text).toBe("#4 cutenode/rly push main]0;pwned https://x#5 cutenode/rly push2J");
+	});
+
 	it("should say when a resume lost events or found a reset hub", () => {
 		// Arrange
 		const base = { type: "ready", hubId: "h", seq: 9, replayed: 2, resumedFrom: 4 } as const;

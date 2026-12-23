@@ -113,7 +113,7 @@ It goes to every `all.jsonl`, after the events from the gap. If `missed` (events
 
 ### Pull request state
 
-Mirror also folds `pull_request`, `pull_request_review`, `workflow_run`, `check_suite` and `merge_group` events into `~/.local/state/rly/prs.db` (SQLite, readable only by you), so agents read pull requests from there instead of asking GitHub. One row per pull request holds its title, author, branch, base, head, state, merge time, review decision and merge queue status. Each workflow's latest run is kept per commit, and `rly pr` and `rly prs` show the ones on the current head.
+Mirror also folds `pull_request`, `pull_request_review`, `workflow_run`, `check_suite` and `merge_group` events into `~/.local/state/rly/prs.db` (SQLite, readable only by you), so agents read pull requests from there instead of asking GitHub. One row per pull request holds its title, author, branch, base, head, state, merge time, review decision and merge queue status. Each workflow file's latest run is kept per commit, and `rly pr` and `rly prs` show the ones on the current head. Only owners, members and collaborators count toward the review decision. Text output drops control characters from names and URLs.
 
 - On its first start, mirror folds the events already in `all.jsonl.1` and `all.jsonl`.
 - After a `resumed` line with `missed` or `reset`, the store can be behind: events in the gap never reached it.
@@ -145,7 +145,7 @@ Each summary looks like this:
 {"seq":42,"at":"2026-12-09T15:04:05.000Z","delivery":"…","kind":"workflow_run","action":"completed","repo":"cutenode/nodevu","prs":[874],"sha":"…","branch":"bnb/fix","name":"CI","id":123,"status":"completed","conclusion":"failure","url":"…","actor":"bnb"}
 ```
 
-Fields GitHub doesn't send are left out, and `prs` is always there. Pull request events also carry `base`, `author` and, for a pull request from another repo, `fork: true`. Workflow runs from forks and all workflow jobs come without pull request numbers. The hub fills `prs` from pull requests it has seen on the same branch of the same head repo, so a fork's `bnb/foo` never matches yours. Pull requests in other repos, like a fork's upstream, are left out. A job is matched through its run, so the webhook needs `workflow_run` as well as `workflow_job`. Setup adds both.
+Fields GitHub doesn't send are left out, and `prs` is always there. Pull request events also carry `base`, `author` and, for a pull request from another repo, `fork: true`. Reviews carry the reviewer's `association` (GitHub's `author_association`), and workflow runs carry their `workflow` file. Workflow runs from forks and all workflow jobs come without pull request numbers. The hub fills `prs` from pull requests it has seen on the same branch of the same head repo, so a fork's `bnb/foo` never matches yours. Pull requests in other repos, like a fork's upstream, are left out. A job is matched through its run, so the webhook needs `workflow_run` as well as `workflow_job`. Setup adds both.
 
 The socket's first frame is `{"type":"hello","hub":<instance id>,"seq":<newest>,"oldest":<oldest kept>,"replay":<backlog size>}`, then each event comes as `{"type":"event","event":{…}}`. If `oldest` is past your `since + 1`, events you hadn't seen expired. Seqs only compare within one hub instance. Resume with `?since=<seq>&hub=<id>`. If the hub was reset since then, it replays everything it has. Send `ping` to get `pong`. Close code 4001 means the token was revoked.
 

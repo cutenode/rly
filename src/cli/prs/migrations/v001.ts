@@ -26,6 +26,7 @@ export default defineStoreMigration(
 		id INTEGER NOT NULL,
 		number INTEGER NOT NULL,
 		reviewer TEXT,
+		association TEXT,
 		state TEXT NOT NULL,
 		at TEXT NOT NULL,
 		PRIMARY KEY (repo, id)
@@ -35,13 +36,15 @@ export default defineStoreMigration(
 		repo TEXT NOT NULL,
 		sha TEXT NOT NULL,
 		kind TEXT NOT NULL,
+		key TEXT NOT NULL,
 		name TEXT NOT NULL,
+		workflow TEXT,
 		id INTEGER,
 		status TEXT,
 		conclusion TEXT,
 		url TEXT,
 		at TEXT NOT NULL,
-		PRIMARY KEY (repo, sha, kind, name)
+		PRIMARY KEY (repo, sha, kind, key)
 	);
 	CREATE INDEX checks_at ON checks (at);
 	CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
