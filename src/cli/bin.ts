@@ -6,6 +6,9 @@ import { exec } from "./proc.ts";
 const stop = new AbortController();
 process.once("SIGINT", () => stop.abort());
 process.once("SIGTERM", () => stop.abort());
+// Status lines are best effort. Sent to a file on a full disk, a failed write would
+// otherwise end the process, mirror and all, and stderr works again once there's room.
+process.stderr.on("error", () => undefined);
 
 const code = await run(process.argv.slice(2), {
 	stdout: (text) => process.stdout.write(text),

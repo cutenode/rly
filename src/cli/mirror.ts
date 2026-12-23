@@ -1,6 +1,17 @@
 import { createHash } from "node:crypto";
-import { appendFile, chmod, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import {
+	appendFile,
+	chmod,
+	mkdir,
+	open,
+	readdir,
+	rename,
+	rm,
+	stat,
+	statfs,
+} from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { EventSummary } from "../events/summary.ts";
 import type { Line, Resumed } from "./lines.ts";
 import { appendPrivate, privateDirMode, privateFileMode } from "./private.ts";
@@ -9,6 +20,40 @@ import { appendPrivate, privateDirMode, privateFileMode } from "./private.ts";
 export const maxIdleMs = 7 * 24 * 60 * 60 * 1000;
 /** An all.jsonl this big moves to all.jsonl.1, replacing the last one. */
 export const maxAllBytes = 50 * 1024 * 1024;
+/** A mirror paused on a full disk waits for this much room before it writes again. */
+export const minFreeBytes = 64 * 1024 * 1024;
+
+/** What the mirror writes events with. Tests pass one that runs out of room. */
+export interface Disk {
+	append(path: string, text: string): Promise<void>;
+	/** Bytes this user can still write on the file system holding `path`. */
+	free(path: string): Promise<number>;
+	/** How long a paused mirror waits between checks for room. */
+	recheckMs: number;
+}
+
+export const disk: Disk = {
+	append: appendPrivate,
+	free: async (path) => {
+		const { bavail, bsize } = await statfs(path);
+		return bavail * bsize;
+	},
+	recheckMs: 30_000,
+};
+
+const diskFullCodes = new Set(["ENOSPC", "EDQUOT"]);
+
+/** The write failed for lack of room, which frees up again, unlike a bad path or mode. */
+export function isDiskFull(error: unknown): boolean {
+	return diskFullCodes.has((error as NodeJS.ErrnoException).code ?? "");
+}
+
+/** Resolves once `dir` has `minFreeBytes` free, or `signal` aborts. */
+export async function waitForRoom(dir: string, signal: AbortSignal, using = disk): Promise<void> {
+	while (!signal.aborted && (await using.free(dir)) < minFreeBytes) {
+		await sleep(using.recheckMs, undefined, { signal }).catch(() => undefined);
+	}
+}
 
 // Job-level events fire for every job on every push. Per-PR and per-branch files only
 // get the failed ones, so a first failure shows before its run ends.
@@ -70,14 +115,19 @@ function isAllFile(file: string): boolean {
  * Appends one line to each file. Writes nothing and returns false when any path would
  * land outside `dir`, whatever `files` says.
  */
-export async function appendLine(dir: string, files: string[], line: Line): Promise<boolean> {
+export async function appendLine(
+	dir: string,
+	files: string[],
+	line: Line,
+	using = disk,
+): Promise<boolean> {
 	const root = resolve(dir);
 	const paths = files.map((file) => resolve(root, file));
 	if (!paths.every((path) => path.startsWith(root + sep))) return false;
 	const text = `${JSON.stringify(line)}\n`;
 	for (const path of paths) {
 		await mkdir(dirname(path), { recursive: true, mode: privateDirMode });
-		await appendPrivate(path, text);
+		await using.append(path, text);
 	}
 	return true;
 }

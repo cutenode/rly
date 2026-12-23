@@ -5,7 +5,15 @@ import { defineCommand } from "../command.ts";
 import { CliError, exitCodes } from "../errors.ts";
 import { formatLine } from "../format.ts";
 import { resumedLine } from "../lines.ts";
-import { appendLine, resumedTargets, targets, tidy } from "../mirror.ts";
+import {
+	appendLine,
+	disk,
+	isDiskFull,
+	resumedTargets,
+	targets,
+	tidy,
+	waitForRoom,
+} from "../mirror.ts";
 import { makePrivateDir } from "../private.ts";
 import { hashToken, lockMirror, readMirrorState, writeMirrorState } from "../state.ts";
 
@@ -34,6 +42,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 		});
 		const signal = AbortSignal.any([io.signal, lost.signal]);
 		const dir = resolve(flags.dir ?? join(dirs.state, "events"));
+		const using = io.disk ?? disk;
 		const saved = await readMirrorState(dirs);
 		const sameHub =
 			saved?.hub === connection.hub && saved.tokenHash === hashToken(connection.token);
@@ -53,14 +62,12 @@ export default defineCommand<{ dir?: string; since?: string }>({
 				(error: unknown) => log({ tidyFailed: String(error), dir }),
 			);
 		const timer = setInterval(() => void tidyNow(), tidyEveryMs);
-		try {
-			await makePrivateDir(dir);
+		const follow = async () => {
 			await save();
-			await tidyNow();
 			for await (const item of subscribe({ ...connection, since: seq, hubId, signal })) {
 				if (item.type === "event") {
 					const files = targets(item.event);
-					if (!files || !(await appendLine(dir, files, item.event))) {
+					if (!files || !(await appendLine(dir, files, item.event, using))) {
 						// Never write outside the events folder, whatever the hub sends.
 						log({ dropped: item.event, why: "its repo, org, PR or branch can't be a safe path" });
 					}
@@ -80,11 +87,31 @@ export default defineCommand<{ dir?: string; since?: string }>({
 					continue;
 				}
 				const resumed = resumedLine({ ...item, resumedFrom: item.resumedFrom });
-				await appendLine(dir, await resumedTargets(dir, resumed), resumed);
+				await appendLine(dir, await resumedTargets(dir, resumed), resumed, using);
 				context.status({
 					message: formatLine(resumed),
 					...resumed,
 				});
+			}
+		};
+		try {
+			await makePrivateDir(dir);
+			await tidyNow();
+			while (!signal.aborted) {
+				try {
+					await follow();
+				} catch (error) {
+					if (!isDiskFull(error)) throw error;
+					// The hub keeps what comes in meanwhile, so stop reading, wait for room, and
+					// resume after the last seq written in full, as after any other drop.
+					const pausedAt = Date.now();
+					log({ diskFull: String(error), seq, dir });
+					context.status({ message: "disk full, paused until there's room", seq });
+					await waitForRoom(dir, signal, using);
+					log({ diskRoom: { seq, pausedMs: Date.now() - pausedAt } });
+					// Ends any line the full disk cut short.
+					await tidyNow();
+				}
 			}
 		} finally {
 			clearInterval(timer);
