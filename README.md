@@ -99,6 +99,8 @@ events/<owner>/<repo>/branch-<name>.jsonl
 - Pull request and branch files idle for 7 days are deleted. An `all.jsonl` over 50 MB moves to `all.jsonl.1`.
 - Mirror checks every name the hub sends, and drops and logs any event that would write outside the events folder.
 - A line can repeat after a mirror crash. `tail` and `wait` skip repeats.
+- On a full disk, mirror stops reading and waits for 64 MB free. Then it catches up from the hub, so nothing the hub still has is lost.
+- On a full disk, mirror stops reading and waits for 64 MB free. Then it catches up from the hub, so nothing the hub still has is lost.
 
 After a reconnect or restart, mirror writes a `resumed` line:
 

@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import type { Connection, Dirs } from "./config.ts";
 import type { ExitCode } from "./errors.ts";
 import type { Line } from "./lines.ts";
+import type { Disk } from "./mirror.ts";
 import type { Exec } from "./proc.ts";
 
 /** What a command can touch. Tests pass their own. */
@@ -16,6 +17,8 @@ export interface Io {
 	exec: Exec;
 	/** Asks the person at the terminal. Missing when nobody is there to answer. */
 	prompt?: (question: string) => Promise<string>;
+	/** What the mirror writes events with. Missing means the real disk. */
+	disk?: Disk;
 }
 
 /** The flags every command shares. */

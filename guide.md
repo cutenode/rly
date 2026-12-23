@@ -75,7 +75,7 @@ Fields GitHub doesn't send are left out. `prs` is always there. `tail` and `wait
 
 Start one mirror per machine and leave it running. It holds the only connection to the hub and writes every event to files under `~/.local/state/rly/events/`, readable only by you. `tail` and `wait` read those files while it runs, and connect on their own when it doesn't.
 
-In Claude Code, run it with the Monitor tool so it survives the conversation's turns: `rly mirror`. Elsewhere, run it in the background: `nohup rly mirror >/dev/null 2>&1 &`. Only one can run. A second one exits 1, which is fine.
+In Claude Code, run it with the Monitor tool so it survives the conversation's turns: `rly mirror`. Elsewhere, run it in the background: `nohup rly mirror >/dev/null 2>&1 &`. Only one can run. A second one exits 1, which is fine. On a full disk it waits for room, then catches up from the hub.
 
 Its files. `tail -F` works on any one of them:
 

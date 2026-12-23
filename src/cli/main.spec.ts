@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { goodToken, startFakeHub, type FakeHub } from "../../test/fake-hub.ts";
 import { modeOf, modesApply } from "../../test/modes.ts";
 import { run } from "./main.ts";
+import { disk as realDisk, type Disk } from "./mirror.ts";
 import { hashToken, lockMirror, writeMirrorState } from "./state.ts";
 
 let hub: FakeHub;
@@ -319,6 +320,61 @@ describe("rly mirror", () => {
 		expect(result.code).toBe(0);
 	});
 
+	it("should pause on a full disk and catch up from the hub once there's room", async () => {
+		// Arrange
+		const full = fillableDisk();
+		const mirror = cli(["mirror"], {}, full.disk);
+		await until(() => hub.connections.length === 1);
+		hub.push();
+		// Saved once it's in every file, so the disk fills between events.
+		await until(async () => (await savedSeq()) === 1);
+
+		// Act
+		full.fill();
+		hub.push();
+		await until(() => full.torn() !== "");
+		hub.push();
+		full.makeRoom();
+		await until(async () => (await eventsFile("all.jsonl")).includes("resumed"));
+		mirror.stop();
+		const result = await mirror.done;
+
+		// Assert
+		expect(result.code).toBe(0);
+		expect(result.stderr).toContain("disk full, paused until there's room");
+		// The half line the full disk left is ended on its own line, so the next one is whole.
+		const text = await eventsFile("all.jsonl");
+		expect(seqs(text.replace(`${full.torn()}\n`, ""))).toEqual([1, 2, 3, "resumed"]);
+		expect(hub.connections).toEqual([null, 1]);
+	});
+
+	it("should stop cleanly while paused on a full disk", async () => {
+		// Arrange
+		const full = fillableDisk();
+		const mirror = cli(["mirror"], {}, full.disk);
+		await until(() => hub.connections.length === 1);
+		full.fill();
+		hub.push();
+		await until(() => full.torn() !== "");
+
+		// Act
+		mirror.stop();
+		const result = await mirror.done;
+
+		// Assert
+		expect(result.code).toBe(0);
+		expect(hub.connections).toEqual([null]);
+	});
+
+	it("should still stop on errors a full disk doesn't explain", async () => {
+		// Act
+		const result = await cli(["mirror"], { RLY_TOKEN: "rly_other" }, fillableDisk().disk).done;
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("the hub refused this token");
+	});
+
 	it("should skip lines repeated or torn by a mirror crash", async () => {
 		// Arrange
 		const dirs = { config: join(home, "config/rly"), state: join(home, "state/rly") };
@@ -583,7 +639,7 @@ interface Result {
 	lines(): unknown[];
 }
 
-function cli(argv: string[], env: Record<string, string> = {}) {
+function cli(argv: string[], env: Record<string, string> = {}, disk?: Disk) {
 	const stop = new AbortController();
 	let stdout = "";
 	let stderr = "";
@@ -605,6 +661,7 @@ function cli(argv: string[], env: Record<string, string> = {}) {
 		signal: stop.signal,
 		pid: process.pid,
 		exec: () => Promise.reject(new Error("these commands run no programs")),
+		...(disk && { disk }),
 	}).then((code): Result => ({
 		code,
 		stdout,
@@ -618,6 +675,31 @@ function cli(argv: string[], env: Record<string, string> = {}) {
 	return { done, stop: () => stop.abort(), stdout: () => stdout };
 }
 
+/**
+ * The real disk until `fill()`. Then, like a disk with no room, a write gets half its line
+ * out and fails with ENOSPC, and there's no free space until `makeRoom()`.
+ */
+function fillableDisk() {
+	let full = false;
+	let torn = "";
+	const disk: Disk = {
+		recheckMs: 10,
+		free: async (path) => (full ? 0 : realDisk.free(path)),
+		append: async (path, text) => {
+			if (!full) return realDisk.append(path, text);
+			torn = text.slice(0, text.length / 2);
+			await realDisk.append(path, torn);
+			throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+		},
+	};
+	return {
+		disk,
+		fill: () => (full = true),
+		makeRoom: () => (full = false),
+		torn: () => torn,
+	};
+}
+
 /** An event line as mirror writes it. */
 function pingLine(seq: number): string {
 	return JSON.stringify({
@@ -627,6 +709,12 @@ function pingLine(seq: number): string {
 		kind: "ping",
 		prs: [],
 	});
+}
+
+/** The seq the mirror last saved to mirror.json. */
+async function savedSeq(): Promise<number | undefined> {
+	const text = await readFile(join(home, "state/rly/mirror.json"), "utf8").catch(() => "{}");
+	return (JSON.parse(text) as { seq?: number }).seq;
 }
 
 async function eventsFile(file: string): Promise<string> {
