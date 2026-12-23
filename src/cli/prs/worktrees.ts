@@ -21,16 +21,14 @@ export async function attachWorktrees(
 	local: Readonly<Record<string, string>> | undefined,
 	prs: readonly PrView[],
 ): Promise<{ prs: PrView[]; unread: UnreadCheckout[] }> {
-	const checkouts = new Map(
-		Object.entries(local ?? {}).map(([repo, path]) => [repo.toLowerCase(), expandHome(io, path)]),
-	);
-	const wanted = new Set(
-		prs.map((pr) => pr.repo.toLowerCase()).filter((repo) => checkouts.has(repo)),
-	);
+	const checkouts = new Map<string, string>();
+	for (const pr of prs) {
+		const checkout = checkoutOf(io, local, pr.repo);
+		if (checkout !== undefined) checkouts.set(pr.repo.toLowerCase(), checkout);
+	}
 	const unread: UnreadCheckout[] = [];
 	const byRepo = new Map<string, Map<string, string>>();
-	for (const repo of wanted) {
-		const checkout = checkouts.get(repo) ?? "";
+	for (const [repo, checkout] of checkouts) {
 		const result = await io.exec("git", ["worktree", "list", "--porcelain", "-z"], {
 			cwd: checkout,
 			env: io.env,
@@ -61,6 +59,18 @@ function worktreesByBranch(text: string): Map<string, string> {
 		if (path && branch) byBranch.set(branch, path);
 	}
 	return byBranch;
+}
+
+/** The checkout config's `local` names for `repo`, with `~` as your home. */
+export function checkoutOf(
+	io: Io,
+	local: Readonly<Record<string, string>> | undefined,
+	repo: string,
+): string | undefined {
+	const named = Object.entries(local ?? {}).find(
+		([name]) => name.toLowerCase() === repo.toLowerCase(),
+	);
+	return named && expandHome(io, named[1]);
 }
 
 function expandHome(io: Io, path: string): string {
