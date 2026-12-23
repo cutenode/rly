@@ -8,6 +8,7 @@ import type { EventSummary } from "../events/summary.ts";
 import { dirsFrom } from "./config.ts";
 import { run } from "./main.ts";
 import { openStore } from "./prs/db.ts";
+import type { Exec } from "./proc.ts";
 import type { PrView } from "./prs/types.ts";
 
 let hub: FakeHub;
@@ -22,7 +23,45 @@ afterEach(async () => {
 	await hub.close();
 });
 
-function cli(argv: string[], env: Record<string, string> = {}) {
+/** What GitHub holds, as `gh pr list` and `gh pr view` answer it. */
+interface GitHub {
+	open: Record<string, { number: number; title: string; head: string; branch: string }[]>;
+	closed: Record<string, { state: "MERGED" | "CLOSED"; mergedAt: string | null; head: string }>;
+	/** When set, gh fails with this on stderr. */
+	error?: string;
+}
+
+function gh(github: GitHub): Exec {
+	return async (program, args) => {
+		if (program !== "gh") return { code: 127, stdout: "", stderr: "not found" };
+		if (github.error) return { code: 1, stdout: "", stderr: github.error };
+		const repo = args[args.indexOf("--repo") + 1] ?? "";
+		if (args[1] === "list") {
+			const prs = (github.open[repo] ?? []).map((each) => ({
+				number: each.number,
+				title: each.title,
+				author: { login: "bnb" },
+				headRefName: each.branch,
+				baseRefName: "main",
+				headRefOid: each.head,
+				isCrossRepository: false,
+				url: `https://github.com/${repo}/pull/${each.number}`,
+			}));
+			return { code: 0, stdout: JSON.stringify(prs), stderr: "" };
+		}
+		const closed = github.closed[`${repo}#${args[2]}`];
+		if (!closed) return { code: 1, stdout: "", stderr: "no pull requests found" };
+		return {
+			code: 0,
+			stdout: JSON.stringify({ ...closed, headRefOid: closed.head }),
+			stderr: "",
+		};
+	};
+}
+
+const noGitHub: GitHub = { open: {}, closed: {} };
+
+function cli(argv: string[], github: GitHub = noGitHub, env: Record<string, string> = {}) {
 	const stop = new AbortController();
 	let stdout = "";
 	let stderr = "";
@@ -43,7 +82,7 @@ function cli(argv: string[], env: Record<string, string> = {}) {
 		},
 		signal: stop.signal,
 		pid: process.pid,
-		exec: () => Promise.reject(new Error("these commands run no programs")),
+		exec: gh(github),
 	}).then((code) => ({ code, stdout, stderr, json: <T>() => JSON.parse(stdout) as T }));
 	return { done, stop: () => stop.abort() };
 }
@@ -112,7 +151,7 @@ describe("rly mirror and the store", () => {
 		expect(list.stdout).toBe('cutenode/nodevu#874 open ci failure bnb/fix "fix the thing"\n');
 	});
 
-	it("should backfill from the files it wrote before it had a store", async () => {
+	it("should backfill from the files it wrote before, then resync open pull requests", async () => {
 		// Arrange
 		const events = join(home, "state/rly/events");
 		await mkdir(events, { recursive: true });
@@ -121,21 +160,62 @@ describe("rly mirror and the store", () => {
 			line({ ...opened, prs: [3], branch: "bnb/three" }, 1) +
 				line({ ...opened, prs: [4], branch: "bnb/four" }, 2),
 		);
+		const github: GitHub = {
+			open: {
+				"cutenode/nodevu": [
+					{ number: 4, title: "four", head: "fff", branch: "bnb/four" },
+					{ number: 9, title: "older", head: "999", branch: "bnb/nine" },
+				],
+			},
+			closed: {
+				"cutenode/nodevu#3": { state: "MERGED", mergedAt: "2026-12-01T00:00:00Z", head: "333" },
+			},
+		};
+
 		// Act
-		const mirror = cli(["mirror"]);
-		await until(async () => (await pr("cutenode/nodevu#4")) !== undefined);
+		const mirror = cli(["mirror"], github);
+		await until(async () => (await pr("cutenode/nodevu#3"))?.state === "merged");
 		mirror.stop();
 		await mirror.done;
 		const all = await cli(["prs", "--state", "all", "--json"]).done;
 
 		// Assert
-		expect(all.json<PrView[]>().map((each) => [each.number, each.state, each.branch])).toEqual([
-			[3, "open", "bnb/three"],
-			[4, "open", "bnb/four"],
+		expect(
+			all.json<PrView[]>().map((each) => [each.number, each.state, each.head, each.mergedAt]),
+		).toEqual([
+			[3, "merged", "333", "2026-12-01T00:00:00Z"],
+			[4, "open", "fff", null],
+			[9, "open", "999", null],
 		]);
 	});
 
-	it("should keep writing files when the store fails", async () => {
+	it("should resync when the hub's retention dropped events it hadn't read", async () => {
+		// Arrange
+		const github: GitHub = {
+			open: {},
+			closed: { "cutenode/nodevu#874": { state: "CLOSED", mergedAt: null, head: "aaa" } },
+		};
+		const first = cli(["mirror"], github);
+		await until(() => hub.connections.length === 1);
+		hub.push(opened);
+		await until(async () => (await pr("cutenode/nodevu#874"))?.state === "open");
+		first.stop();
+		await first.done;
+		hub.push({ kind: "push", prs: [] });
+		hub.push({ kind: "push", prs: [] });
+		hub.retainFrom(3);
+
+		// Act
+		const second = cli(["mirror"], github);
+		await until(async () => (await pr("cutenode/nodevu#874"))?.state === "closed");
+		second.stop();
+		await second.done;
+
+		// Assert
+		expect((await pr("cutenode/nodevu#874"))?.mergedAt).toBeNull();
+	});
+
+	it("should keep writing files when the store or the resync fails", async () => {
 		// Arrange
 		const events = join(home, "state/rly/events");
 		await mkdir(events, { recursive: true });
@@ -150,7 +230,7 @@ describe("rly mirror and the store", () => {
 		);
 		store.exec("CREATE TRIGGER stuck BEFORE DELETE ON prs BEGIN SELECT RAISE(ABORT, 'stuck'); END");
 		store.close();
-		const mirror = cli(["mirror"]);
+		const mirror = cli(["mirror"], { ...noGitHub, error: "HTTP 502" });
 		await until(() => hub.connections.length === 1);
 
 		// Act
@@ -167,11 +247,93 @@ describe("rly mirror and the store", () => {
 	});
 });
 
+describe("rly sync", () => {
+	it("should reread the repos named, and say what changed", async () => {
+		// Arrange
+		const github: GitHub = {
+			open: { "bnb/swipe": [{ number: 2, title: "two", head: "222", branch: "bnb/two" }] },
+			closed: {},
+		};
+
+		// Act
+		const result = await cli(["sync", "--repo", "bnb/swipe", "--json"], github).done;
+		const text = await cli(["sync", "--repo", "bnb/swipe"], github).done;
+
+		// Assert
+		expect(result.json()).toEqual({
+			repos: [
+				{
+					repo: "bnb/swipe",
+					open: 1,
+					changed: [{ repo: "bnb/swipe", number: 2, from: null, to: "open" }],
+				},
+			],
+		});
+		expect(text.stdout).toBe("bnb/swipe: 1 open, 0 changed\n");
+	});
+
+	it("should default to the repos in config and the store", async () => {
+		// Arrange
+		await mkdir(join(home, "config/rly"), { recursive: true });
+		await writeFile(
+			join(home, "config/rly/config.json"),
+			JSON.stringify({
+				owner: {
+					workerName: "rly",
+					webhookSecret: "s",
+					adminToken: "a",
+					repos: ["cutenode/*", "bnb/swipe"],
+				},
+			}),
+		);
+		const github: GitHub = {
+			open: {
+				"bnb/swipe": [{ number: 2, title: "two", head: "222", branch: "bnb/two" }],
+				"cutenode/nodevu": [{ number: 5, title: "five", head: "555", branch: "bnb/five" }],
+			},
+			closed: {},
+		};
+		await cli(["sync", "--repo", "cutenode/nodevu"], github).done;
+
+		// Act
+		const result = await cli(["sync"], github).done;
+
+		// Assert
+		expect(result.stdout).toBe(
+			"bnb/swipe: 1 open, 1 changed\ncutenode/nodevu: 1 open, 0 changed\n",
+		);
+	});
+
+	it("should say there's nothing to sync with no repos known", async () => {
+		// Act
+		const result = await cli(["sync"]).done;
+
+		// Assert
+		expect(result.stdout).toBe("no repos to sync. Pass --repo owner/name\n");
+	});
+
+	it("should fail with a fix when gh can't read the repo", async () => {
+		// Act
+		const result = await cli(["sync", "--repo", "bnb/swipe", "--json"], {
+			...noGitHub,
+			error: "HTTP 404",
+		}).done;
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(JSON.parse(result.stderr)).toEqual({
+			error: "gh couldn't read bnb/swipe's pull requests",
+			why: "HTTP 404",
+			fix: "Check `gh auth status` can see the repo, then run `rly sync` again",
+		});
+	});
+});
+
 describe("rly pr and rly prs", () => {
 	it("should warn on stderr that the store may be stale with no mirror running", async () => {
 		// Act
 		const result = await cli(["prs", "--json"]).done;
-		const noHub = await cli(["prs"], { RLY_HUB: "" }).done;
+		const noHub = await cli(["prs"], noGitHub, { RLY_HUB: "" }).done;
 
 		// Assert
 		expect(result.stdout).toBe("[]\n");
@@ -189,6 +351,6 @@ describe("rly pr and rly prs", () => {
 		expect([badRef.code, badState.code, missing.code]).toEqual([2, 2, 1]);
 		expect(badRef.stderr).toContain("isn't a pull request");
 		expect(badState.stderr).toContain("fix: Use open, merged, closed or all");
-		expect(missing.stderr).toContain("fix: Check the number, or look it up with `gh pr view`");
+		expect(missing.stderr).toContain("fix: Run `rly sync`");
 	});
 });

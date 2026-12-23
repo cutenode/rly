@@ -93,7 +93,7 @@ rly tail --json --pr 874
 rly tail --json --repo owner/name --kind workflow_run,check_run --action completed
 ```
 
-Run it with the Monitor tool and each event arrives as a notification. It runs until stopped and reconnects on its own. A line with `"kind":"resumed"` means it reconnected. If that line has `missed` or `reset`, events may be gone: reread the pull request's state from GitHub once.
+Run it with the Monitor tool and each event arrives as a notification. It runs until stopped and reconnects on its own. A line with `"kind":"resumed"` means it reconnected. If that line has `missed` or `reset`, events may be gone: reread the pull request with `rly pr` once, since the mirror resyncs its store from GitHub then.
 
 ### wait: block until one event
 
@@ -130,7 +130,7 @@ rly pr owner/name#874 --json                # one, with CI on its current head
 - `reviewDecision` is each reviewer's latest approval or change request: `changes_requested` wins, then `approved`, else null. Branch protection's required reviews aren't known.
 - `queue` shows the merge queue: `queued` with the queue commit's CI, or why it left (`merged`, `dequeued`, `invalidated`).
 - When no mirror is running, both print a `stale` warning on stderr.
-- A pull request missing from the store either closed over 30 days ago or had no event since the mirror first ran.
+- `rly sync --json` rereads the hooked repos' open pull requests from GitHub through `gh`. The mirror runs it on its own when the hub dropped events it hadn't read, so you rarely need to. A pull request missing from the store either closed over 30 days ago or opened before the mirror first ran: `rly sync` finds the open ones.
 
 ## Tokens
 

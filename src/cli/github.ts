@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import { summarizers } from "../events/kinds/index.ts";
 import type { Io } from "./command.ts";
 import { CliError, exitCodes } from "./errors.ts";
-import { tail } from "./proc.ts";
+import { tail, type ProcResult } from "./proc.ts";
 
 /**
  * Every event the hub summarizes, and workflow_run, which links jobs to their pull
@@ -129,7 +129,7 @@ export async function lastDelivery(
 	return deliveries[0];
 }
 
-/** `gh api`, with the body on stdin so the secret never shows up in a process list. */
+/** `gh api` on a repo's or an org's hooks. */
 async function gh(
 	io: Io,
 	target: HookTarget,
@@ -138,21 +138,8 @@ async function gh(
 	body?: unknown,
 ): Promise<unknown> {
 	const args = ["api", "--method", method, path, ...(body === undefined ? [] : ["--input", "-"])];
-	const result = await io.exec("gh", args, {
-		// gh reads the git remote of the folder it runs in. rly names every repo itself.
-		cwd: tmpdir(),
-		env: io.env,
-		...(body !== undefined && { input: JSON.stringify(body) }),
-	});
+	const result = await runGh(io, args, body === undefined ? undefined : JSON.stringify(body));
 	if (result.code === 0) return result.stdout.trim() ? (JSON.parse(result.stdout) as unknown) : {};
-	if (result.code === 127) {
-		throw new CliError("gh isn't installed", {
-			fix: "Install it from https://cli.github.com, then run `gh auth login`",
-		});
-	}
-	if (result.code === signedOutCode) {
-		throw new CliError("gh isn't signed in to GitHub", { why: tail(result, 2), fix: signIn });
-	}
 	const status = Number(/\(HTTP (\d+)\)/.exec(result.stderr)?.[1]);
 	const whose = target.org ? `the ${target.spec.split("/")[0]} org` : target.spec;
 	// Anything else, like a 5xx or no network, isn't GitHub saying no.
@@ -164,6 +151,28 @@ async function gh(
 		why: tail(result, 2),
 		fix: ghFix(target, status),
 	});
+}
+
+/**
+ * Runs gh and returns how it ended, unless gh is missing or signed out, which throw with
+ * their fix. `input` goes to stdin, so a secret never shows up in a process list.
+ */
+export async function runGh(io: Io, args: readonly string[], input?: string): Promise<ProcResult> {
+	const result = await io.exec("gh", args, {
+		// gh reads the git remote of the folder it runs in. rly names every repo itself.
+		cwd: tmpdir(),
+		env: io.env,
+		...(input !== undefined && { input }),
+	});
+	if (result.code === 127) {
+		throw new CliError("gh isn't installed", {
+			fix: "Install it from https://cli.github.com, then run `gh auth login`",
+		});
+	}
+	if (result.code === signedOutCode) {
+		throw new CliError("gh isn't signed in to GitHub", { why: tail(result, 2), fix: signIn });
+	}
+	return result;
 }
 
 /** gh exits 4, with no HTTP status, when it has no login at all. */
