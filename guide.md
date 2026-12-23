@@ -126,7 +126,7 @@ rly pr owner/name#874 --json                # one, with CI on its current head
 {"repo":"owner/name","number":874,"title":"…","author":"bnb","branch":"bnb/fix","base":"main","head":"<sha>","fork":false,"state":"open","mergedAt":null,"url":"…","reviewDecision":"approved","queue":null,"ci":{"sha":"<sha>","state":"failure","checks":[{"kind":"workflow_run","name":"CI","workflow":".github/workflows/ci.yml","status":"completed","conclusion":"failure","url":"…","at":"…"}]},"updatedAt":"…"}
 ```
 
-- `state` is `open`, `merged` or `closed`. `ci.state` is `success`, `failure`, `pending`, or null before any check reports. Each workflow file's latest run on the head counts, so two workflows with one name stay apart. Runs from a hub that sends no file each count, so any failure shows. GitHub Actions' check suites are left out, since its workflow runs say the same.
+- `state` is `open`, `merged` or `closed`. `ci.state` is `success`, `failure`, `pending`, or null before any check reports. Every run on the head counts, a re-run replacing its earlier attempt, so a passing run never hides a failing one. GitHub Actions' check suites are left out, since its workflow runs say the same.
 - `reviewDecision` is the latest approval or change request of each owner, member or collaborator (`association`). Anyone else's review, and any from a hub that sends no association, counts for nothing: `changes_requested` wins, then `approved`, else null. An org member counts even without write access, and branch protection's required reviews aren't known.
 - `queue` shows the merge queue: `queued` with the queue commit's CI, or why it left (`merged`, `dequeued`, `invalidated`).
 - When no mirror is running, both print a `stale` warning on stderr.

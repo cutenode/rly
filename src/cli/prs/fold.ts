@@ -89,15 +89,12 @@ export function fold(db: DatabaseSync, event: EventSummary): Transition | undefi
 }
 
 /**
- * Which earlier check this one replaces: a rerun of the same workflow file, or the same app's
- * suite. Two workflows can share a name, so a name alone could let a pass hide a failure.
- * Hubs from before workflows were summarized send no file, so each of their runs keeps its
- * own row, and a failed one stays failing.
+ * Which earlier check this one replaces: only an earlier attempt of the same run or suite,
+ * whose id a re-run keeps. Runs of one workflow file can be for a push or another pull
+ * request, so every other run keeps its own row, and any failure among them counts.
  */
 function checkKey(event: EventSummary): string {
-	if (event.kind === "check_suite") return `app:${event.name}`;
-	if (event.workflow !== undefined) return `file:${event.workflow}`;
-	return event.id === undefined ? `name:${event.name}` : `run:${event.id}`;
+	return event.id === undefined ? `name:${event.name}` : `id:${event.id}`;
 }
 
 function foldPullRequest(

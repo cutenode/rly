@@ -6,7 +6,7 @@ export const prStates: readonly PrState[] = ["open", "merged", "closed"];
 /** What the reviews add up to: the latest approval or change request of each owner, member or collaborator. */
 export type ReviewDecision = "approved" | "changes_requested";
 
-/** One workflow run, or another app's check suite, on a commit. The latest of each workflow file or app wins. */
+/** One workflow run, or another app's check suite, on a commit. A re-run replaces its earlier attempt. */
 export interface CheckView {
 	kind: "workflow_run" | "check_suite";
 	name: string;
