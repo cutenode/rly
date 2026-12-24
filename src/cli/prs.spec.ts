@@ -281,6 +281,7 @@ describe("rly sync", () => {
 					changed: [{ repo: "bnb/swipe", number: 2, from: null, to: "open" }],
 				},
 			],
+			reactions: [],
 		});
 		expect(text.stdout).toBe("bnb/swipe: 1 open, 0 changed\n");
 	});
@@ -468,5 +469,171 @@ describe("rly link and local worktrees", () => {
 		// Assert
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("no cutenode/nodevu#874 in the store");
+	});
+});
+
+/** Appends one line per run to ~/reactions, with every variable rly passes. */
+const record =
+	'printf "%s %s %s %s %s %s %s\\n" "$RLY_EVENT" "$RLY_REPO" "$RLY_PR" "$RLY_BRANCH" "$RLY_HEAD" "$RLY_WORKTREE" "$RLY_CHECKOUT" >> reactions';
+
+async function reactions(): Promise<string[]> {
+	const text = await readFile(join(home, "reactions"), "utf8").catch(() => "");
+	return text.split("\n").filter(Boolean);
+}
+
+describe("reactions", () => {
+	it("should run the on command once per pull request and event, with its worktree", async () => {
+		// Arrange
+		const worktree = await checkout();
+		const checkoutDir = join(home, "src/nodevu");
+		await writeConfig({
+			local: { "cutenode/nodevu": "~/src/nodevu" },
+			on: { merged: record, closed: record },
+		});
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		hub.push(opened);
+		hub.push({ ...opened, action: "closed", status: "closed" });
+		hub.push({ ...opened, action: "reopened", status: "open" });
+		hub.push({ ...opened, action: "closed", status: "closed" });
+		// First heard of as merged, so the store never saw it open.
+		hub.push({ ...opened, prs: [876], branch: "bnb/late", action: "closed", status: "merged" });
+		hub.push({ ...opened, prs: [875], branch: "bnb/other", sha: "bbb" });
+		hub.push({
+			...opened,
+			prs: [875],
+			branch: "bnb/other",
+			sha: "bbb",
+			action: "closed",
+			status: "merged",
+		});
+		await until(async () => (await reactions()).length === 2);
+		await until(async () => (await pr("cutenode/nodevu#874"))?.state === "closed");
+		mirror.stop();
+		await mirror.done;
+
+		// Assert
+		expect(await reactions()).toEqual([
+			`closed cutenode/nodevu 874 bnb/fix aaa ${worktree} ${checkoutDir}`,
+			`merged cutenode/nodevu 875 bnb/other bbb  ${checkoutDir}`,
+		]);
+	});
+
+	it("should run from rly sync when only GitHub saw the merge, and report a failure", async () => {
+		// Arrange
+		await cli(["sync", "--repo", "cutenode/nodevu"], nodevu).done;
+		await writeConfig({ on: { merged: 'echo "worktree busy" >&2; exit 3' } });
+		const merged: GitHub = {
+			open: {},
+			closed: {
+				"cutenode/nodevu#874": { state: "MERGED", mergedAt: "2026-12-01T00:00:00Z", head: "aaa" },
+				"cutenode/nodevu#875": { state: "CLOSED", mergedAt: null, head: "bbb" },
+			},
+		};
+
+		// Act
+		const first = await cli(["sync", "--repo", "cutenode/nodevu", "--json"], merged).done;
+		const again = await cli(["sync", "--repo", "cutenode/nodevu", "--json"], merged).done;
+
+		// Assert
+		expect(first.json<{ reactions: unknown[] }>().reactions).toEqual([
+			{ repo: "cutenode/nodevu", number: 874, event: "merged", code: 3, why: "worktree busy" },
+		]);
+		expect(again.json<{ reactions: unknown[] }>().reactions).toEqual([]);
+	});
+
+	it("should react to a close the mirror's own resync found", async () => {
+		// Arrange
+		await writeConfig({ on: { closed: record } });
+		const github: GitHub = {
+			open: {},
+			closed: { "cutenode/nodevu#874": { state: "CLOSED", mergedAt: null, head: "aaa" } },
+		};
+		const first = cli(["mirror"], github);
+		await until(() => hub.connections.length === 1);
+		hub.push(opened);
+		await until(async () => (await pr("cutenode/nodevu#874"))?.state === "open");
+		first.stop();
+		await first.done;
+		hub.push({ kind: "push", prs: [] });
+		hub.push({ kind: "push", prs: [] });
+		hub.retainFrom(3);
+
+		// Act
+		const second = cli(["mirror"], github);
+		await until(async () => (await reactions()).length === 1);
+		second.stop();
+		await second.done;
+
+		// Assert
+		expect(await reactions()).toEqual(["closed cutenode/nodevu 874 bnb/fix aaa  "]);
+	});
+
+	it("should keep mirroring when a reaction can't be recorded", async () => {
+		// Arrange
+		await writeConfig({ on: { closed: record } });
+		const store = await openStore(dirsFrom({ HOME: home, XDG_STATE_HOME: join(home, "state") }));
+		store.exec(
+			"CREATE TRIGGER broken BEFORE INSERT ON reactions BEGIN SELECT RAISE(ABORT, 'broken'); END",
+		);
+		store.close();
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		hub.push(opened);
+		hub.push({ ...opened, action: "closed", status: "closed" });
+		hub.push({ ...opened, prs: [875] });
+		await until(async () => (await pr("cutenode/nodevu#875"))?.state === "open");
+		mirror.stop();
+		const result = await mirror.done;
+
+		// Assert
+		expect(result.code).toBe(0);
+		expect(await reactions()).toEqual([]);
+	});
+
+	it("should say in text which on commands rly sync ran", async () => {
+		// Arrange
+		await cli(["sync", "--repo", "cutenode/nodevu"], nodevu).done;
+		await writeConfig({ on: { closed: "true" } });
+		const closed: GitHub = {
+			open: {
+				"cutenode/nodevu": [
+					{ number: 874, title: "fix the thing", head: "aaa", branch: "bnb/fix" },
+				],
+			},
+			closed: { "cutenode/nodevu#875": { state: "CLOSED", mergedAt: null, head: "bbb" } },
+		};
+
+		// Act
+		const result = await cli(["sync", "--repo", "cutenode/nodevu"], closed).done;
+
+		// Assert
+		expect(result.stdout).toBe(
+			"cutenode/nodevu: 1 open, 1 changed\ncutenode/nodevu#875: on closed exited 0\n",
+		);
+	});
+
+	it("should never react to what the backfill folds", async () => {
+		// Arrange
+		const events = join(home, "state/rly/events");
+		await mkdir(events, { recursive: true });
+		await writeFile(
+			join(events, "all.jsonl"),
+			line(opened, 1) + line({ ...opened, action: "closed", status: "merged" }, 2),
+		);
+		await writeConfig({ on: { merged: record } });
+
+		// Act
+		const mirror = cli(["mirror"]);
+		await until(async () => (await pr("cutenode/nodevu#874"))?.state === "merged");
+		mirror.stop();
+		await mirror.done;
+
+		// Assert
+		expect(await reactions()).toEqual([]);
 	});
 });

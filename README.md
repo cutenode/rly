@@ -131,6 +131,17 @@ To see which local worktree each pull request is checked out in, name your check
 
 `rly pr` and `rly prs` then run `git worktree list` once per checkout and show the worktree on each pull request's branch. A fork's pull request never gets one, since its branch name can match one of yours.
 
+To act when a pull request merges or closes, like removing its worktree, give config.json commands under `on`:
+
+```json
+{ "on": { "merged": "~/bin/remove-worktree.sh", "closed": "~/bin/remove-worktree.sh" } }
+```
+
+- Mirror runs each command with `sh` from your home folder when a pull request the store saw open merges or closes, live or found by a resync. `rly sync` runs them for what it finds. The backfill never does.
+- Each runs at most once per pull request and event, even after a reopen, and its exit code goes to the logs.
+- They get `RLY_EVENT`, `RLY_REPO`, `RLY_PR`, `RLY_BRANCH`, `RLY_HEAD`, `RLY_WORKTREE` and `RLY_CHECKOUT`, empty when unknown.
+- rly never deletes anything itself. The command does, so it should check first that the worktree is clean and pushed.
+
 Logs go to `~/.local/state/rly/logs/` as NDJSON, never to stdout.
 
 ## The hub
