@@ -11,17 +11,82 @@ import { transaction } from "./db.ts";
 import { fold } from "./fold.ts";
 import type { PrState, Transition } from "./types.ts";
 
-// Only what the store keeps, all on the pull request itself, so it's one small query a repo.
-const openPrSchema = v.array(
+// What the store keeps of each open pull request, its reviews and its head's checks, in
+// one query a repo: events lost while no mirror ran leave the store short of all three.
+const openPrsQuery = `query($owner: String!, $name: String!, $endCursor: String) {
+	repository(owner: $owner, name: $name) {
+		pullRequests(states: OPEN, first: 50, after: $endCursor) {
+			pageInfo { hasNextPage endCursor }
+			nodes {
+				number title url headRefName baseRefName headRefOid isCrossRepository
+				author { login }
+				reviews(last: 100) { nodes { databaseId state authorAssociation author { login } } }
+				commits(last: 1) { nodes { commit { checkSuites(first: 100) { nodes {
+					databaseId status conclusion app { name }
+					workflowRun { databaseId url workflow { name } file { path } }
+				} } } } }
+			}
+		}
+	}
+}`;
+
+const login = v.nullable(v.object({ login: v.string() }));
+
+const openPrSchema = v.object({
+	number: v.number(),
+	title: v.string(),
+	url: v.string(),
+	headRefName: v.string(),
+	baseRefName: v.string(),
+	headRefOid: v.string(),
+	isCrossRepository: v.boolean(),
+	author: login,
+	reviews: v.object({
+		nodes: v.array(
+			v.object({
+				databaseId: v.number(),
+				state: v.string(),
+				authorAssociation: v.string(),
+				author: login,
+			}),
+		),
+	}),
+	commits: v.object({
+		nodes: v.array(
+			v.object({
+				commit: v.object({
+					checkSuites: v.object({
+						nodes: v.array(
+							v.object({
+								databaseId: v.number(),
+								status: v.string(),
+								conclusion: v.nullable(v.string()),
+								app: v.nullable(v.object({ name: v.string() })),
+								workflowRun: v.nullable(
+									v.object({
+										databaseId: v.number(),
+										url: v.string(),
+										workflow: v.object({ name: v.string() }),
+										file: v.nullable(v.object({ path: v.string() })),
+									}),
+								),
+							}),
+						),
+					}),
+				}),
+			}),
+		),
+	}),
+});
+
+type OpenPr = v.InferOutput<typeof openPrSchema>;
+
+/** `gh api graphql --paginate --slurp` answers with every page in an array. */
+const openPrPagesSchema = v.array(
 	v.object({
-		number: v.number(),
-		title: v.string(),
-		author: v.object({ login: v.string() }),
-		headRefName: v.string(),
-		baseRefName: v.string(),
-		headRefOid: v.string(),
-		isCrossRepository: v.boolean(),
-		url: v.string(),
+		data: v.object({
+			repository: v.object({ pullRequests: v.object({ nodes: v.array(openPrSchema) }) }),
+		}),
 	}),
 );
 
@@ -66,22 +131,23 @@ export async function syncRepo(
 	repo: string,
 	now = new Date(),
 ): Promise<RepoSync> {
-	const fields = "number,title,author,headRefName,baseRefName,headRefOid,isCrossRepository,url";
-	const listed = v.parse(
-		openPrSchema,
+	const [owner, name] = repo.split("/") as [string, string];
+	const pages = v.parse(
+		openPrPagesSchema,
 		await ghJson(io, repo, [
-			"pr",
-			"list",
-			"--repo",
-			repo,
-			"--state",
-			"open",
-			"--limit",
-			"1000",
-			"--json",
-			fields,
+			"api",
+			"graphql",
+			"--paginate",
+			"--slurp",
+			"-f",
+			`query=${openPrsQuery}`,
+			"-f",
+			`owner=${owner}`,
+			"-f",
+			`name=${name}`,
 		]),
 	);
+	const listed = pages.flatMap((page) => page.data.repository.pullRequests.nodes);
 	const at = now.toISOString();
 	const base = { seq: 0, at, delivery: "sync", kind: "pull_request", repo } as const;
 	const changed: Transition[] = [];
@@ -93,7 +159,7 @@ export async function syncRepo(
 					...base,
 					prs: [pr.number],
 					name: pr.title,
-					author: pr.author.login,
+					...(pr.author && { author: pr.author.login }),
 					branch: pr.headRefName,
 					base: pr.baseRefName,
 					sha: pr.headRefOid,
@@ -102,6 +168,7 @@ export async function syncRepo(
 					url: pr.url,
 				}),
 			);
+			for (const event of reviewsAndChecks(pr)) fold(db, { ...base, ...event });
 		}
 	});
 	const open = new Set(listed.map((pr) => pr.number));
@@ -137,6 +204,47 @@ export async function syncRepo(
 		});
 	}
 	return { repo, open: listed.length, changed };
+}
+
+/**
+ * A pull request's reviews and its head's check suites, as the events that would have
+ * reported them. Only completed suites of other apps count, since GitHub only sends those.
+ */
+function reviewsAndChecks(pr: OpenPr): Omit<EventSummary, "seq" | "at" | "delivery" | "repo">[] {
+	const prs = [pr.number];
+	const reviews = pr.reviews.nodes
+		// A pending review is a draft only its author sees.
+		.filter((review) => review.state !== "PENDING")
+		.map((review) => ({
+			kind: "pull_request_review",
+			prs,
+			id: review.databaseId,
+			status: review.state.toLowerCase(),
+			association: review.authorAssociation,
+			...(review.author && { actor: review.author.login }),
+		}));
+	const suites = pr.commits.nodes.flatMap((node) => node.commit.checkSuites.nodes);
+	const checks = suites.flatMap((suite) => {
+		const status = suite.status.toLowerCase();
+		const conclusion = suite.conclusion?.toLowerCase();
+		const result = { prs, sha: pr.headRefOid, status, ...(conclusion && { conclusion }) };
+		const run = suite.workflowRun;
+		if (run) {
+			return [
+				{
+					...result,
+					kind: "workflow_run",
+					id: run.databaseId,
+					name: run.workflow.name,
+					...(run.file && { workflow: run.file.path }),
+					url: run.url,
+				},
+			];
+		}
+		if (status !== "completed" || !suite.app) return [];
+		return [{ ...result, kind: "check_suite", id: suite.databaseId, name: suite.app.name }];
+	});
+	return [...reviews, ...checks];
 }
 
 async function ghJson(io: Io, repo: string, args: string[]): Promise<unknown> {

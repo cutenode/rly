@@ -23,11 +23,28 @@ afterEach(async () => {
 	await hub.close();
 });
 
-/** What GitHub holds, as `gh pr list` and `gh pr view` answer it. */
+/** A check suite on a pull request's head, with its workflow run when it's GitHub Actions'. */
+interface Suite {
+	id: number;
+	app: string;
+	status: string;
+	conclusion?: string;
+	run?: { id: number; name: string; path: string };
+}
+
+/** What GitHub holds, as `gh api graphql` and `gh pr view` answer it. */
 interface GitHub {
 	open: Record<
 		string,
-		{ number: number; title: string; head: string; branch: string; fork?: boolean }[]
+		{
+			number: number;
+			title: string;
+			head: string;
+			branch: string;
+			fork?: boolean;
+			reviews?: { id: number; state: string; by: string | null; association: string }[];
+			suites?: Suite[];
+		}[]
 	>;
 	closed: Record<string, { state: "MERGED" | "CLOSED"; mergedAt: string | null; head: string }>;
 	/** When set, gh fails with this on stderr. */
@@ -40,20 +57,47 @@ function gh(github: GitHub): Exec {
 	return async (program, args, options) => {
 		if (program !== "gh") return real(program, args, options);
 		if (github.error) return { code: 1, stdout: "", stderr: github.error };
-		const repo = args[args.indexOf("--repo") + 1] ?? "";
-		if (args[1] === "list") {
-			const prs = (github.open[repo] ?? []).map((each) => ({
-				number: each.number,
-				title: each.title,
-				author: { login: "bnb" },
-				headRefName: each.branch,
-				baseRefName: "main",
-				headRefOid: each.head,
-				isCrossRepository: each.fork ?? false,
-				url: `https://github.com/${repo}/pull/${each.number}`,
+		if (args[1] === "graphql") {
+			const field = (name: string) =>
+				args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+			const repo = `${field("owner")}/${field("name")}`;
+			// One page per pull request, so every test reads more than one page.
+			const pages = (github.open[repo] ?? []).map((each) => ({
+				data: {
+					repository: {
+						pullRequests: {
+							nodes: [
+								{
+									number: each.number,
+									title: each.title,
+									author: { login: "bnb" },
+									headRefName: each.branch,
+									baseRefName: "main",
+									headRefOid: each.head,
+									isCrossRepository: each.fork ?? false,
+									url: `https://github.com/${repo}/pull/${each.number}`,
+									reviews: {
+										nodes: (each.reviews ?? []).map((review) => ({
+											databaseId: review.id,
+											state: review.state,
+											authorAssociation: review.association,
+											author: review.by === null ? null : { login: review.by },
+										})),
+									},
+									commits: {
+										nodes: [
+											{ commit: { checkSuites: { nodes: (each.suites ?? []).map(suiteNode) } } },
+										],
+									},
+								},
+							],
+						},
+					},
+				},
 			}));
-			return { code: 0, stdout: JSON.stringify(prs), stderr: "" };
+			return { code: 0, stdout: JSON.stringify(pages), stderr: "" };
 		}
+		const repo = args[args.indexOf("--repo") + 1] ?? "";
 		const closed = github.closed[`${repo}#${args[2]}`];
 		if (!closed) return { code: 1, stdout: "", stderr: "no pull requests found" };
 		return {
@@ -61,6 +105,23 @@ function gh(github: GitHub): Exec {
 			stdout: JSON.stringify({ ...closed, headRefOid: closed.head }),
 			stderr: "",
 		};
+	};
+}
+
+function suiteNode(suite: Suite) {
+	return {
+		databaseId: suite.id,
+		status: suite.status,
+		conclusion: suite.conclusion ?? null,
+		app: { name: suite.app },
+		workflowRun: suite.run
+			? {
+					databaseId: suite.run.id,
+					url: `https://run/${suite.run.id}`,
+					workflow: { name: suite.run.name },
+					file: { path: suite.run.path },
+				}
+			: null,
 	};
 }
 
@@ -285,6 +346,73 @@ describe("rly sync", () => {
 			reactions: [],
 		});
 		expect(text.stdout).toBe("bnb/swipe: 1 open, 0 changed\n");
+	});
+
+	it("should fill in the reviews and checks it missed, the way their events would have", async () => {
+		// Arrange
+		const github: GitHub = {
+			open: {
+				"bnb/swipe": [
+					{
+						number: 2,
+						title: "two",
+						head: "222",
+						branch: "bnb/two",
+						reviews: [
+							{ id: 10, state: "COMMENTED", by: "v10101a", association: "CONTRIBUTOR" },
+							{ id: 11, state: "APPROVED", by: "bnb", association: "MEMBER" },
+							{ id: 12, state: "PENDING", by: "bnb", association: "MEMBER" },
+							{ id: 13, state: "DISMISSED", by: null, association: "NONE" },
+						],
+						suites: [
+							{
+								id: 20,
+								app: "GitHub Actions",
+								status: "COMPLETED",
+								conclusion: "FAILURE",
+								run: { id: 30, name: "CI", path: ".github/workflows/ci.yml" },
+							},
+							{ id: 21, app: "Socket Security", status: "COMPLETED", conclusion: "SUCCESS" },
+							// Requested, and never run: GitHub sends no event for these.
+							{ id: 22, app: "CodSpeed", status: "QUEUED" },
+							{ id: 23, app: "GitHub Actions", status: "QUEUED" },
+						],
+					},
+				],
+			},
+			closed: {},
+		};
+
+		// Act
+		await cli(["sync", "--repo", "bnb/swipe"], github).done;
+		const view = (await cli(["pr", "bnb/swipe#2", "--json"]).done).json<PrView>();
+
+		// Assert
+		expect(view.reviewDecision).toBe("approved");
+		expect(view.ci).toEqual({
+			sha: "222",
+			state: "failure",
+			checks: [
+				{
+					kind: "workflow_run",
+					name: "CI",
+					workflow: ".github/workflows/ci.yml",
+					status: "completed",
+					conclusion: "failure",
+					url: "https://run/30",
+					at: expect.any(String),
+				},
+				{
+					kind: "check_suite",
+					name: "Socket Security",
+					workflow: null,
+					status: "completed",
+					conclusion: "success",
+					url: null,
+					at: expect.any(String),
+				},
+			],
+		});
 	});
 
 	it("should default to the repos in config and the store", async () => {
