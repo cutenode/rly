@@ -75,7 +75,7 @@ Fields GitHub doesn't send are left out. `prs` is always there. Pull request eve
 
 Start one mirror per machine and leave it running. It holds the only connection to the hub and writes every event to files under `~/.local/state/rly/events/`, readable only by you. `tail` and `wait` read those files while it runs, and connect on their own when it doesn't.
 
-In Claude Code, run it with the Monitor tool so it survives the conversation's turns: `rly mirror`. Elsewhere, run it in the background: `nohup rly mirror >/dev/null 2>&1 &`. Only one can run. A second one exits 1, which is fine. On a full disk it waits for room, then catches up from the hub.
+On macOS, run `rly mirror --install` once: launchd starts the mirror at login and restarts it whenever it stops, so it outlives crashes, reboots and your session. Elsewhere, run it under your init system, or in the background: `nohup rly mirror >/dev/null 2>&1 &`. Only one can run. A second one exits 1, which is fine. On a full disk it waits for room, then catches up from the hub.
 
 Its files. `tail -F` works on any one of them:
 
@@ -166,7 +166,7 @@ Run `rly doctor --json` first. It returns:
 | `token` | the hub refused the token, or nothing answered. Get a new token from the hub's owner. On the owner's machine, rerun `rly setup --yes` |
 | `hook` (printed as `webhook`) | a repo's webhook is missing or its settings changed: `rly setup --repos <repo> --yes`. When gh isn't signed in, `gh auth login` first |
 | `delivery` | GitHub's last delivery failed. 401 means the secrets differ: `rly setup --yes`. No deliveries yet: ping it with the command given |
-| `mirror` | a warning: no mirror is running, so each `tail` and `wait` connects on its own |
+| `mirror` | a warning when no mirror runs, so each `tail` and `wait` connects on its own, or when nothing restarts it on macOS: `rly mirror --install`. A failure when launchd runs it but it isn't connected: read `~/.local/state/rly/mirror.log`, then `rly mirror --install` again |
 
 Other things to know:
 

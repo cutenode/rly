@@ -660,6 +660,7 @@ function cli(argv: string[], env: Record<string, string> = {}, disk?: Disk) {
 		},
 		signal: stop.signal,
 		pid: process.pid,
+		platform: "linux",
 		exec: () => Promise.reject(new Error("these commands run no programs")),
 		...(disk && { disk }),
 	}).then((code): Result => ({

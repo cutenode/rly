@@ -59,11 +59,11 @@ rly reads the hub URL and token from `--hub` and `--token`, `RLY_HUB` and `RLY_T
 { "hub": "https://rly.example.workers.dev", "token": "rly_…" }
 ```
 
-Run one `rly mirror` per machine. It keeps one connection to the hub and writes every event to files under `~/.local/state/rly/events/`, readable only by you. `rly tail` and `rly wait` read those files, so every agent shares that connection. With no mirror running, each connects to the hub itself.
+Run one `rly mirror` per machine. It keeps one connection to the hub and writes every event to files under `~/.local/state/rly/events/`, readable only by you. `rly tail` and `rly wait` read those files, so every agent shares that connection. With no mirror running, each connects to the hub itself. On macOS, `rly mirror --install` has launchd start it at login and restart it whenever it stops. Its output goes to `~/.local/state/rly/mirror.log`, and `rly mirror --uninstall` removes it.
 
 | Command | What it does |
 | --- | --- |
-| `rly mirror` | keeps the connection and writes the files below. `--since 0` replays everything the hub has |
+| `rly mirror` | keeps the connection and writes the files below. `--since 0` replays everything the hub has. `--install` and `--uninstall` manage its launchd job on macOS |
 | `rly tail` | prints matching events until stopped. Built for Claude Code's Monitor: `rly tail --json --pr 874` |
 | `rly wait` | prints the first matching event and exits. `--timeout` defaults to 30m, up to 24d |
 | `rly prs` | lists pull requests from the mirror's store, with CI on each head. `--state` (default `open`) and `--repo` filter |
@@ -146,7 +146,7 @@ Logs go to `~/.local/state/rly/logs/` as NDJSON, never to stdout.
 
 ## The hub
 
-One Cloudflare Worker with one Durable Object, on your account. It checks each delivery's `X-Hub-Signature-256`, stores it in SQLite with an increasing `seq`, then sends a one-line summary to every connected client allowed to see that repo. It keeps the last 7 days, up to 5,000 events, so a client that drops, sleeps or restarts picks up where it left off.
+One Cloudflare Worker with one Durable Object, on your account. It checks each delivery's `X-Hub-Signature-256`, stores it in SQLite with an increasing `seq`, then sends a one-line summary to every connected client allowed to see that repo. It keeps the last 7 days, up to 5,000 events, so a client that drops, sleeps or restarts picks up where it left off. Repos with busy CI can send 5,000 events in a few hours, so keep the mirror running.
 
 | Route | Who | What |
 | --- | --- | --- |

@@ -39,6 +39,8 @@ export async function runCli(
 		env?: Record<string, string>;
 		prompt?: Io["prompt"];
 		signal?: AbortSignal;
+		/** Defaults to linux, so checks that differ on macOS give the same result on every machine. */
+		platform?: NodeJS.Platform;
 	},
 ): Promise<CliResult> {
 	let stdout = "";
@@ -54,6 +56,7 @@ export async function runCli(
 		signal: options.signal ?? new AbortController().signal,
 		pid: process.pid,
 		exec: options.exec,
+		platform: options.platform ?? "linux",
 		...(options.prompt && { prompt: options.prompt }),
 	});
 	return { code, stdout, stderr, json: <T>() => JSON.parse(stdout) as T };

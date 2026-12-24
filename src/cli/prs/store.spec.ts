@@ -504,6 +504,7 @@ describe("reactions", () => {
 			env: { PATH: process.env.PATH, HOME: state },
 			signal: new AbortController().signal,
 			pid: process.pid,
+			platform: "linux" as const,
 			exec: makeExec(),
 		};
 		const config = { on: { merged: "echo ran >> reactions" } };
