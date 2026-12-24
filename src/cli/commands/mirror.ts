@@ -3,6 +3,7 @@ import { createLogger } from "evlog";
 import type { EventSummary } from "../../events/summary.ts";
 import { subscribe } from "../client.ts";
 import { defineCommand } from "../command.ts";
+import { readConfig } from "../config.ts";
 import { CliError, exitCodes } from "../errors.ts";
 import { formatLine } from "../format.ts";
 import { resumedLine } from "../lines.ts";
@@ -19,6 +20,7 @@ import { makePrivateDir } from "../private.ts";
 import { backfill } from "../prs/backfill.ts";
 import { openStore } from "../prs/db.ts";
 import { fold, foldedKinds, prune } from "../prs/fold.ts";
+import { hookedRepos, syncAll } from "../prs/sync.ts";
 import { hashToken, lockMirror, readMirrorState, writeMirrorState } from "../state.ts";
 
 const tidyEveryMs = 60 * 60 * 1000;
@@ -60,6 +62,19 @@ export default defineCommand<{ dir?: string; since?: string }>({
 				log({ storeFailed: String(error), seq: event.seq });
 			}
 		};
+		// Rereads open pull requests from GitHub when events may be gone. It runs beside the
+		// stream, and a failure only gets logged: the next resync or `rly sync` catches up.
+		let syncing = Promise.resolve();
+		const resync = (why: string) => {
+			syncing = syncing.then(() => syncOnce(why));
+		};
+		const syncOnce = (why: string) =>
+			readConfig(dirs)
+				.then((config) => syncAll(db, io, hookedRepos(db, config)))
+				.then(
+					(repos) => log({ sync: { why, repos } }),
+					(error: unknown) => log({ syncFailed: String(error), why }),
+				);
 		const saved = await readMirrorState(dirs);
 		const sameHub =
 			saved?.hub === connection.hub && saved.tokenHash === hashToken(connection.token);
@@ -110,6 +125,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 				}
 				const resumed = resumedLine({ ...item, resumedFrom: item.resumedFrom });
 				await appendLine(dir, await resumedTargets(dir, resumed), resumed, using);
+				if (resumed.missed || resumed.reset) resync(resumed.reset ? "reset" : "missed");
 				context.status({
 					message: formatLine(resumed),
 					...resumed,
@@ -120,7 +136,11 @@ export default defineCommand<{ dir?: string; since?: string }>({
 			await makePrivateDir(dir);
 			await tidyNow();
 			const backfilled = await backfill(db, dir);
-			if (backfilled !== undefined) log({ backfilled, dir });
+			if (backfilled !== undefined) {
+				log({ backfilled, dir });
+				// The files only reach back so far, so older open pull requests come from GitHub.
+				resync("backfill");
+			}
 			while (!signal.aborted) {
 				try {
 					await follow();
@@ -139,6 +159,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 			}
 		} finally {
 			clearInterval(timer);
+			await syncing;
 			db.close();
 			await release().catch(() => undefined);
 		}

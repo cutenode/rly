@@ -9,7 +9,8 @@ export async function warnIfStale(context: Context): Promise<void> {
 	);
 	if (mirror) return;
 	context.status({
-		message: "no mirror is running, so this may be out of date. Start `rly mirror`",
+		message:
+			"no mirror is running, so this may be out of date. Start `rly mirror`, or run `rly sync`",
 		stale: true,
 	});
 }

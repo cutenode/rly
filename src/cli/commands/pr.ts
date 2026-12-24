@@ -21,7 +21,7 @@ export default defineCommand({
 			if (!pr) {
 				throw new CliError(`no ${ref.repo}#${ref.number} in the store`, {
 					why: "No event for it reached the mirror, or it closed over 30 days ago",
-					fix: "Check the number, or look it up with `gh pr view`",
+					fix: "Run `rly sync` to read open pull requests from GitHub",
 				});
 			}
 			const checks = (pr.ci?.checks ?? [])

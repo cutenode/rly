@@ -68,6 +68,7 @@ Run one `rly mirror` per machine. It keeps one connection to the hub and writes 
 | `rly wait` | prints the first matching event and exits. `--timeout` defaults to 30m, up to 24d |
 | `rly prs` | lists pull requests from the mirror's store, with CI on each head. `--state` (default `open`) and `--repo` filter |
 | `rly pr owner/name#874` | one pull request from the store, with each check on its current head |
+| `rly sync` | rereads open pull requests and their heads from GitHub through `gh`. `--repo` picks repos |
 | `rly guide` | prints the setup and usage guide for agents |
 | `rly doctor` | checks Cloudflare sign-in, the deploy, its secrets, your token, each webhook and its last delivery, and the mirror. Each problem comes with the command that fixes it. `--json` gives `{ok, hubs: {own, reads}, checks: [{name, status, detail, fix, hub, repo}]}` |
 
@@ -109,14 +110,15 @@ After a reconnect or restart, mirror writes a `resumed` line:
 {"kind":"resumed","at":"…","seq":57,"from":51,"replayed":6,"downMs":42000}
 ```
 
-It goes to every `all.jsonl`, after the events from the gap. If `missed` (events expired before mirror read them) or `reset` (the hub was reset) is set, events may be gone. In that case the line goes to every file, and anyone watching a pull request should reread its state from GitHub once. `tail` prints the same line when it reconnects, and moves to the hub on its own if the mirror stops.
+It goes to every `all.jsonl`, after the events from the gap. If `missed` (events expired before mirror read them) or `reset` (the hub was reset) is set, events may be gone. In that case the line goes to every file, and mirror rereads the open pull requests from GitHub into its store (see below), so `rly pr` has the state again. `tail` prints the same line when it reconnects, and moves to the hub on its own if the mirror stops.
 
 ### Pull request state
 
 Mirror also folds `pull_request`, `pull_request_review`, `workflow_run`, `check_suite` and `merge_group` events into `~/.local/state/rly/prs.db` (SQLite, readable only by you), so agents read pull requests from there instead of asking GitHub. One row per pull request holds its title, author, branch, base, head, state, merge time, review decision and merge queue status. Every workflow run and check suite is kept per commit, a re-run replacing its earlier attempt, and `rly pr` and `rly prs` show the ones on the current head. Only owners, members and collaborators count toward the review decision. Text output drops control characters from names and URLs.
 
-- On its first start, mirror folds the events already in `all.jsonl.1` and `all.jsonl`.
-- After a `resumed` line with `missed` or `reset`, the store can be behind: events in the gap never reached it.
+- On its first start, mirror folds the events already in `all.jsonl.1` and `all.jsonl`, then reads the open pull requests of the hooked repos from GitHub once.
+- When the hub dropped events mirror hadn't read, or was reset, mirror runs the same resync: one `gh pr list` per repo, plus one `gh pr view` for each pull request it thought was open that GitHub no longer lists. `rly sync` does it by hand.
+- The hooked repos are those named in `owner.repos`, plus each repo the store has seen. When `owner.repos` has `owner/*` entries, only seen repos matching one count.
 - Closed pull requests are dropped 30 days after their last event, and checks on commits no open pull request points at after 7 days.
 - Schema changes go in `src/cli/prs/migrations/`, one file per version, like the hub's.
 
