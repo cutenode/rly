@@ -11,7 +11,7 @@ export async function ownerAdmin(context: Context): Promise<Admin> {
 	const config = await readConfig(context.dirs);
 	if (!config.owner?.hub) {
 		throw new CliError("this machine doesn't own a hub", {
-			why: "Only the machine that ran `rly setup` can manage tokens",
+			why: "Only the machine that ran `rly setup` can manage tokens and secrets",
 			fix: "Run this there, or deploy your own hub with `rly setup --repos owner/name --yes`",
 		});
 	}
