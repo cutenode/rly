@@ -30,7 +30,7 @@ export default defineConfig({
 			exclude: ["**/*.spec.ts", "src/**/*.d.ts", "src/**/index.ts", "src/cli/bin.ts"],
 			reporter: ["text-summary", "text", "json-summary"],
 			// Just under the current numbers. Raise them as coverage grows.
-			thresholds: { statements: 99.4, branches: 94.2, functions: 99.2, lines: 99.85 },
+			thresholds: { statements: 99.4, branches: 94.4, functions: 99.2, lines: 99.85 },
 		},
 	},
 });

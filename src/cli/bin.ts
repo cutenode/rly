@@ -16,6 +16,7 @@ const code = await run(process.argv.slice(2), {
 	env: process.env,
 	signal: stop.signal,
 	pid: process.pid,
+	platform: process.platform,
 	exec,
 	// Questions only when a person is at the terminal. Agents pass flags instead.
 	...(process.stdin.isTTY && {

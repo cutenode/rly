@@ -19,6 +19,8 @@ export interface Io {
 	prompt?: (question: string) => Promise<string>;
 	/** What the mirror writes events with. Missing means the real disk. */
 	disk?: Disk;
+	/** The platform rly runs on. Tests pick one, so macOS-only checks run everywhere. */
+	platform: NodeJS.Platform;
 }
 
 /** The flags every command shares. */

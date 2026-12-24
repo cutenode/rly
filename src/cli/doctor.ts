@@ -12,6 +12,7 @@ import {
 import { CliError } from "./errors.ts";
 import { findHooks, hookDrift, hookTarget, lastDelivery, type HookTarget } from "./github.ts";
 import { fetchHealth, secretProblems } from "./hub-api.ts";
+import { serviceLog, serviceState } from "./launchd.ts";
 import { runningMirror } from "./state.ts";
 import { version } from "./version.ts";
 import { notSignedIn, whoami } from "./wrangler.ts";
@@ -263,18 +264,49 @@ async function checkDelivery(context: Context, target: HookTarget, id: number): 
 	};
 }
 
+/**
+ * Whether a mirror runs and, on macOS, whether launchd brings it back. A mirror that dies
+ * quietly leaves every agent connecting on its own, so an unsupervised one warns and a
+ * supervised one that isn't connected fails.
+ */
 async function checkMirror(context: Context, connection: Connection): Promise<Check> {
-	const mirror = await runningMirror(context.dirs, connection);
-	if (mirror)
+	const [mirror, service] = await Promise.all([
+		runningMirror(context.dirs, connection),
+		serviceState(context.io),
+	]);
+	const supervised = service?.installed === true && service.loaded;
+	const install = "Run `rly mirror --install` so launchd keeps it running";
+	if (mirror) {
+		const at = mirror.seq === undefined ? "no events yet" : `at #${mirror.seq}`;
+		if (!service || supervised) {
+			return {
+				name: "mirror",
+				status: "ok",
+				detail: `running${supervised ? " under launchd" : ""}, ${at}`,
+			};
+		}
 		return {
 			name: "mirror",
-			status: "ok",
-			detail: mirror.seq === undefined ? "running, no events yet" : `running, at #${mirror.seq}`,
+			status: "warn",
+			detail: `running, ${at}, but nothing restarts it after a crash or reboot`,
+			fix: "Stop it, then run `rly mirror --install` so launchd keeps it running",
 		};
+	}
+	if (service?.installed) {
+		const why = service.loaded
+			? `launchd's job isn't connected (last exit code ${service.lastExit ?? "unknown"})`
+			: "launchd's job is installed but not loaded";
+		return {
+			name: "mirror",
+			status: "fail",
+			detail: `no mirror running: ${why}`,
+			fix: `Read ${serviceLog(context.dirs)}, then run \`rly mirror --install\` again`,
+		};
+	}
 	return {
 		name: "mirror",
 		status: "warn",
 		detail: "no mirror running, so tail and wait each connect on their own",
-		fix: "Run `rly mirror` and leave it running",
+		fix: service ? install : "Run `rly mirror` and leave it running",
 	};
 }

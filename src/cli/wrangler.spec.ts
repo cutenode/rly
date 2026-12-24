@@ -13,6 +13,7 @@ describe("deployHub", () => {
 			env: {},
 			signal: new AbortController().signal,
 			pid: 1,
+			platform: "linux" as const,
 			exec: cloud.exec,
 		};
 

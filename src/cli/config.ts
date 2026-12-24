@@ -13,8 +13,10 @@ export interface Dirs {
 	state: string;
 }
 
+export const homeFrom = (env: NodeJS.ProcessEnv): string => env.HOME ?? homedir();
+
 export function dirsFrom(env: NodeJS.ProcessEnv): Dirs {
-	const home = env.HOME ?? homedir();
+	const home = homeFrom(env);
 	return {
 		config: join(env.XDG_CONFIG_HOME || join(home, ".config"), "rly"),
 		state: join(env.XDG_STATE_HOME || join(home, ".local", "state"), "rly"),

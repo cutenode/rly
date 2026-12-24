@@ -2,10 +2,11 @@ import { join, resolve } from "node:path";
 import { createLogger } from "evlog";
 import type { EventSummary } from "../../events/summary.ts";
 import { subscribe } from "../client.ts";
-import { defineCommand } from "../command.ts";
-import { readConfig } from "../config.ts";
-import { CliError, exitCodes } from "../errors.ts";
+import { defineCommand, type Context } from "../command.ts";
+import { readConfig, resolveConnection } from "../config.ts";
+import { CliError, exitCodes, type ExitCode } from "../errors.ts";
 import { formatLine } from "../format.ts";
+import { ensureMacOS, install, label, serviceLog, uninstall } from "../launchd.ts";
 import { resumedLine } from "../lines.ts";
 import {
 	appendLine,
@@ -27,14 +28,19 @@ import { hashToken, lockMirror, readMirrorState, writeMirrorState } from "../sta
 
 const tidyEveryMs = 60 * 60 * 1000;
 
-export default defineCommand<{ dir?: string; since?: string }>({
+type MirrorFlags = { dir?: string; since?: string; install?: boolean; uninstall?: boolean };
+
+export default defineCommand<MirrorFlags>({
 	name: "mirror",
 	summary: "keep one connection to the hub and write its events to files",
 	configure: (command) =>
 		command
 			.option("--dir <path>", "where to write events (default: ~/.local/state/rly/events)")
-			.option("--since <seq>", "start after this seq. 0 replays everything the hub has"),
+			.option("--since <seq>", "start after this seq. 0 replays everything the hub has")
+			.option("--install", "on macOS, have launchd run the mirror from login on and restart it")
+			.option("--uninstall", "stop the launchd mirror and remove it"),
 	async run(context, flags) {
+		if (flags.install || flags.uninstall) return service(context, flags);
 		const connection = await context.connection();
 		const { dirs, io } = context;
 		if (flags.since !== undefined && !/^\d+$/.test(flags.since)) {
@@ -194,6 +200,30 @@ export default defineCommand<{ dir?: string; since?: string }>({
 		return exitCodes.ok;
 	},
 });
+
+/** `--install` and `--uninstall`: the launchd job that keeps a mirror running. */
+async function service(context: Context, flags: MirrorFlags): Promise<ExitCode> {
+	const { dirs, io } = context;
+	ensureMacOS(io);
+	if (flags.uninstall) {
+		const removed = await uninstall(io);
+		context.output(
+			{ uninstalled: removed, label },
+			removed ? `stopped and removed ${label}\n` : "no launchd mirror was installed\n",
+		);
+		return exitCodes.ok;
+	}
+	// launchd starts the job without this shell's flags or RLY_* variables, so it reads config.json.
+	const connection = resolveConnection({}, {}, await readConfig(dirs));
+	const args = flags.dir === undefined ? [] : ["--dir", resolve(flags.dir)];
+	const file = await install(io, dirs, args);
+	const logFile = serviceLog(dirs);
+	context.output(
+		{ installed: file, label, hub: connection.hub, log: logFile },
+		`launchd now runs the mirror for ${connection.hub} from login on, and restarts it if it stops.\nIts output goes to ${logFile}. Stop it with \`rly mirror --uninstall\`\n`,
+	);
+	return exitCodes.ok;
+}
 
 function log(fields: Record<string, unknown>): void {
 	createLogger({ mirror: fields }).emit();

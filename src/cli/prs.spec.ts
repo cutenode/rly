@@ -87,6 +87,7 @@ function cli(argv: string[], github: GitHub = noGitHub, env: Record<string, stri
 		},
 		signal: stop.signal,
 		pid: process.pid,
+		platform: "linux",
 		exec: gh(github),
 	}).then((code) => ({ code, stdout, stderr, json: <T>() => JSON.parse(stdout) as T }));
 	return { done, stop: () => stop.abort() };
