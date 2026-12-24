@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline/promises";
 import { text as readAll } from "node:stream/consumers";
+import { exitWhenFlushed } from "./exit.ts";
 import { run } from "./main.ts";
 import { exec } from "./proc.ts";
 
@@ -32,4 +33,4 @@ const code = await run(process.argv.slice(2), {
 		},
 	}),
 });
-process.exit(code);
+exitWhenFlushed(code);
