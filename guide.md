@@ -147,6 +147,21 @@ rly tokens rm v10101a                       # revokes it and closes its connecti
 
 Adding a name that exists replaces its token. Send the token privately to the person it's for, with the join command `tokens add` prints on stderr.
 
+## Secrets
+
+The hub's owner can grant a GitHub user a secret that only their SSH key opens. Read one granted to you:
+
+```sh
+rly secret get sccache > ~/.config/sccache.env   # prints only the value, with no newline added
+rly secret list --json                           # yours: name, grantedAt, fetchedAt
+```
+
+- It decrypts with `~/.ssh/id_ed25519`, then `~/.ssh/id_rsa`. Pass `--identity <file>` for another key. It needs `age` installed and the key file itself: a key held only by an SSH agent won't work.
+- Send the value straight to where it's used. Never print it, log it or commit it.
+- Each token gets 30 fetches an hour. Fetch once and keep the value, rather than fetching per build.
+
+On the owner's machine, `pbpaste | rly secret grant <github-user> <name>` encrypts stdin to the user's GitHub SSH keys, `rly secret list` shows every grant, and `rly secret revoke <github-user> <name>` deletes one. Revoking doesn't rotate the value.
+
 ## Troubleshooting
 
 Run `rly doctor --json` first. It returns:

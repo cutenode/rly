@@ -37,7 +37,7 @@ export default defineConfig({
 			],
 			reporter: ["text-summary", "text", "json-summary"],
 			// Just under the current numbers. Raise them as coverage grows.
-			thresholds: { statements: 99.4, branches: 94.4, functions: 99.2, lines: 99.85 },
+			thresholds: { statements: 99.45, branches: 94.85, functions: 99.3, lines: 99.85 },
 		},
 	},
 });

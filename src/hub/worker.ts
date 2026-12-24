@@ -7,6 +7,7 @@ import {
 	paths,
 	repoPatternPattern,
 	secretFingerprint,
+	secretNamePattern,
 	secretNames,
 	tokenNamePattern,
 	type Health,
@@ -22,11 +23,15 @@ type Hub = DurableObjectStub<RlyHub>;
 
 const payloadPath = new RegExp(`^${paths.events}/(\\d+)$`);
 const tokenPath = new RegExp(`^${paths.tokens}/([^/]+)$`);
+const grantPath = new RegExp(`^${paths.grants}/([^/]+)/([^/]+)$`);
+const secretPath = new RegExp(`^${paths.secrets}(?:/([^/]+))?$`);
 
 // setup keeps the secrets the same on the Worker, each webhook and config.json. Setting one
 // by hand leaves the others behind.
 const ownerFix = "Ask the hub's owner to run `rly setup --yes`";
 const listTokensFix = "Run `rly tokens ls` to see the names";
+// Armored age for a few SSH keys and a token is about 1 KB. This leaves room for a key file.
+const maxCiphertext = 64 * 1024;
 
 export default withEvlog<Env>(async (request, env, _ctx, log) => {
 	const url = new URL(request.url);
@@ -41,6 +46,14 @@ export default withEvlog<Env>(async (request, env, _ctx, log) => {
 		}
 		if (url.pathname === paths.tokens || tokenPath.test(url.pathname)) {
 			return await manageTokens(request, url, env, hub, log);
+		}
+		if (url.pathname === paths.grants || grantPath.test(url.pathname)) {
+			return await manageGrants(request, url, env, hub, log);
+		}
+		const secret = secretPath.exec(url.pathname);
+		if (secret && request.method === "GET") {
+			const name = secret[1] === undefined ? undefined : decodeURIComponent(secret[1]);
+			return await hub.ownSecrets(bearer(request), name);
 		}
 		throw createError({ message: "not found", status: 404 });
 	} catch (error) {
@@ -122,13 +135,8 @@ const tokenBody = v.object({
 	repos: v.pipe(v.array(v.pipe(v.string(), v.regex(repoPatternPattern))), v.minLength(1)),
 });
 
-async function manageTokens(
-	request: Request,
-	url: URL,
-	env: Env,
-	hub: Hub,
-	log: RequestLogger,
-): Promise<Response> {
+/** Throws unless the request carries the hub's ADMIN_TOKEN. */
+async function requireAdmin(request: Request, env: Env): Promise<void> {
 	if (!env.ADMIN_TOKEN) {
 		throw createError({
 			message: "the hub has no admin token",
@@ -141,6 +149,16 @@ async function manageTokens(
 	if (given === undefined || !(await sameSecret(given, env.ADMIN_TOKEN))) {
 		throw createError({ message: "wrong or missing admin token", status: 401 });
 	}
+}
+
+async function manageTokens(
+	request: Request,
+	url: URL,
+	env: Env,
+	hub: Hub,
+	log: RequestLogger,
+): Promise<Response> {
+	await requireAdmin(request, env);
 	if (url.pathname === paths.tokens) {
 		if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
 		return Response.json(await hub.tokens());
@@ -177,6 +195,69 @@ async function manageTokens(
 		throw createError({ message: `no token "${name}"`, status: 404, fix: listTokensFix });
 	}
 	return Response.json(scope);
+}
+
+const grantBody = v.object({
+	ciphertext: v.pipe(
+		v.string(),
+		v.startsWith("-----BEGIN AGE ENCRYPTED FILE-----"),
+		v.maxLength(maxCiphertext),
+	),
+	keys: v.pipe(v.array(v.pipe(v.number(), v.safeInteger())), v.minLength(1)),
+});
+
+async function manageGrants(
+	request: Request,
+	url: URL,
+	env: Env,
+	hub: Hub,
+	log: RequestLogger,
+): Promise<Response> {
+	await requireAdmin(request, env);
+	if (url.pathname === paths.grants) {
+		if (request.method !== "GET") throw createError({ message: "use GET", status: 405 });
+		return Response.json(await hub.secrets());
+	}
+	const [user, name] = (grantPath.exec(url.pathname) as RegExpExecArray)
+		.slice(1)
+		.map((part) => decodeURIComponent(part)) as [string, string];
+	if (!tokenNamePattern.test(user) || !secretNamePattern.test(name)) {
+		throw createError({
+			message: `"${user}/${name}" isn't a user and a secret name`,
+			status: 400,
+			fix: "Use letters, digits, '.', '_' and '-', up to 64 characters, for each",
+		});
+	}
+	log.set({ admin: { grant: `${user}/${name}`, method: request.method } });
+	if (request.method === "DELETE") {
+		if (!(await hub.revokeSecret(user, name))) {
+			throw createError({
+				message: `no secret "${name}" for ${user}`,
+				status: 404,
+				fix: "Run `rly secret list` to see the grants",
+			});
+		}
+		return new Response(null, { status: 204 });
+	}
+	if (request.method !== "PUT") throw createError({ message: "use PUT or DELETE", status: 405 });
+	const parsed = v.safeParse(grantBody, await request.json().catch(() => undefined));
+	if (!parsed.success) {
+		throw createError({
+			message: "bad secret body",
+			status: 400,
+			fix: `Send {"ciphertext": "<armored age file, up to ${maxCiphertext} bytes>", "keys": [<GitHub key ids>]}`,
+		});
+	}
+	const granted = await hub.grantSecret(user, name, parsed.output);
+	if (!granted) {
+		throw createError({
+			message: `no token "${user}"`,
+			status: 404,
+			why: "A user fetches their secrets with the client token named for them",
+			fix: `Run \`rly tokens add ${user} --repos <repos>\` first`,
+		});
+	}
+	return Response.json(granted);
 }
 
 function errorResponse(error: unknown, log: RequestLogger): Response {

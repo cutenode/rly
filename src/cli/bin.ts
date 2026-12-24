@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline/promises";
+import { text as readAll } from "node:stream/consumers";
 import { exitWhenFlushed } from "./exit.ts";
 import { run } from "./main.ts";
 import { exec } from "./proc.ts";
@@ -19,6 +20,7 @@ const code = await run(process.argv.slice(2), {
 	pid: process.pid,
 	platform: process.platform,
 	exec,
+	...(!process.stdin.isTTY && { stdin: () => readAll(process.stdin) }),
 	// Questions only when a person is at the terminal. Agents pass flags instead.
 	...(process.stdin.isTTY && {
 		prompt: async (question: string) => {

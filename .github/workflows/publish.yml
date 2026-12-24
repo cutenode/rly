@@ -31,6 +31,8 @@ jobs:
           registry-url: https://registry.npmjs.org
           # A cache another workflow wrote must never reach a release build.
           package-manager-cache: false
+      # rly secret encrypts with age, and its tests run the real one.
+      - run: sudo apt-get update && sudo apt-get install -y age
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       # Trusted publishing needs npm 11.5.1 or newer. Node 24 ships one.

@@ -5,8 +5,11 @@ import {
 	closeCodes,
 	ping,
 	pong,
+	type GrantResult,
 	type HubFrame,
 	type IssuedToken,
+	type SecretGrant,
+	type SecretInfo,
 	type TokenInfo,
 	type TokenScope,
 } from "../events/protocol.ts";
@@ -14,6 +17,7 @@ import { summarize } from "../events/summarize.ts";
 import type { EventSummary } from "../events/summary.ts";
 import { linkPullRequests } from "./branches.ts";
 import { migrate } from "./migrate.ts";
+import { chargeFetch, deleteSecret, fetchSecret, listSecrets, saveSecret } from "./secrets.ts";
 import { migrations } from "./migrations/index.ts";
 import {
 	bounds,
@@ -181,6 +185,52 @@ export class RlyHub extends DurableObject<Env> {
 
 	tokens(): TokenInfo[] {
 		return listTokens(this.ctx.storage.sql);
+	}
+
+	/** Stores a grant for the user. Undefined when no token has their name to fetch it with. */
+	grantSecret(user: string, name: string, grant: SecretGrant): GrantResult | undefined {
+		const sql = this.ctx.storage.sql;
+		if (!listTokens(sql).some((token) => token.name === user)) return undefined;
+		return saveSecret(sql, user, name, grant, Date.now());
+	}
+
+	revokeSecret(user: string, name: string): boolean {
+		return deleteSecret(this.ctx.storage.sql, user, name);
+	}
+
+	secrets(): SecretInfo[] {
+		return listSecrets(this.ctx.storage.sql);
+	}
+
+	/**
+	 * A token's own secrets: the list without `name`, else that one's ciphertext. A token
+	 * holds the grants made to the user it's named for. Every call counts against its limit.
+	 */
+	async ownSecrets(token: string | undefined, name?: string): Promise<Response> {
+		const scope = token === undefined ? undefined : await this.authenticateToken(token);
+		if (!scope) return Response.json({ error: "the hub refused this token" }, { status: 401 });
+		const sql = this.ctx.storage.sql;
+		const now = Date.now();
+		const wait = chargeFetch(sql, scope.name, now);
+		log({ secrets: { token: scope.name, name, limited: wait !== undefined } });
+		if (wait !== undefined) {
+			return Response.json(
+				{ error: "too many secret fetches", fix: `Try again in ${wait} seconds` },
+				{ status: 429, headers: { "Retry-After": String(wait) } },
+			);
+		}
+		if (name === undefined) return Response.json(listSecrets(sql, scope.name));
+		const ciphertext = fetchSecret(sql, scope.name, name, now);
+		if (ciphertext === undefined) {
+			return Response.json(
+				{
+					error: `no secret "${name}" for ${scope.name}`,
+					fix: "Run `rly secret list` to see yours, or ask the hub's owner to grant it",
+				},
+				{ status: 404 },
+			);
+		}
+		return Response.json({ name, ciphertext });
 	}
 
 	override async alarm(): Promise<void> {

@@ -39,6 +39,22 @@ rly tokens rm v10101a                        # closes its connections too
 
 Adding a name that exists replaces its token.
 
+### Secrets
+
+Give someone a secret, like a read-only cache token, without pasting it into chat. Run this on the machine that ran setup, with the value on stdin:
+
+```sh
+pbpaste | rly secret grant v10101a sccache   # or: rly secret grant v10101a sccache < token.txt
+rly secret list                              # every grant: user, name, when granted and last fetched
+rly secret revoke v10101a sccache
+```
+
+`grant` reads `v10101a`'s SSH keys from `https://github.com/v10101a.keys` (ssh-ed25519 and ssh-rsa only) and encrypts the value to all of them with [age](https://age-encryption.org). The hub stores only that ciphertext. It refuses a user with no rly token of the same name, since that token is how they fetch it. Each grant rereads the keys and says when they changed since the last one.
+
+`revoke` deletes the ciphertext from the hub. It doesn't rotate the secret: if they fetched it, they still have it. Rotate it where it was issued.
+
+Both ends need `age` installed (`brew install age`, `apt install age`).
+
 ## Join someone else's hub
 
 ```sh
@@ -46,6 +62,23 @@ RLY_TOKEN=rly_… npx @cutenode/rly setup --connect https://rly.example.workers.
 ```
 
 It checks the hub accepts the token, then saves both to config.json. If this machine also owns a hub, `tail`, `wait` and `mirror` read the joined hub from then on. `rly tokens` and `rly setup` still manage your own hub, saved under `owner.hub`. The admin token is only sent there. `rly doctor` checks both.
+
+Then, to read a secret the hub's owner granted you:
+
+```sh
+rly secret get sccache        # prints the value, decrypted with ~/.ssh/id_ed25519 or ~/.ssh/id_rsa
+rly secret get sccache --identity ~/.ssh/other_key
+rly secret list               # yours only
+```
+
+The hub hands the ciphertext only to the token named for you, at most 30 times an hour, and only your SSH private key opens it. A key held only by an SSH agent, like 1Password's, can't decrypt: age needs the key file.
+
+Until 0.1.0 is on npm, build it from git. `npm install -g github:cutenode/rly` won't work, since npm doesn't build git installs:
+
+```sh
+git clone https://github.com/cutenode/rly && cd rly
+pnpm install && pnpm build && npm install -g .   # links the global rly to this checkout
+```
 
 ## Read events
 
@@ -158,6 +191,11 @@ One Cloudflare Worker with one Durable Object, on your account. It checks each d
 | `PUT /admin/tokens/<name>` | `ADMIN_TOKEN` | create or replace a token: `{"repos": ["cutenode/*"]}`. The token is shown once |
 | `PATCH /admin/tokens/<name>` | `ADMIN_TOKEN` | change a token's repos and keep its value, so its open connections stay: `{"repos": ["cutenode/*"]}` |
 | `DELETE /admin/tokens/<name>` | `ADMIN_TOKEN` | revoke a token and close its connections |
+| `GET /admin/secrets` | `ADMIN_TOKEN` | list grants (user, name, key ids, granted and last fetched). Never the ciphertext |
+| `PUT /admin/secrets/<user>/<name>` | `ADMIN_TOKEN` | store a grant: `{"ciphertext": "<armored age>", "keys": [<GitHub key ids>]}`. Needs a token named `<user>` |
+| `DELETE /admin/secrets/<user>/<name>` | `ADMIN_TOKEN` | delete a grant's ciphertext |
+| `GET /secrets` | a token | the grants made to the user the token is named for |
+| `GET /secrets/<name>` | a token | one of them: `{"name", "ciphertext"}`. 30 calls an hour per token, then 429 with `Retry-After` |
 
 Tokens go in `Authorization: Bearer <token>`. The hub stores only their SHA-256. A token sees repos matching its patterns (`owner/name`, `owner/*` or `*`). Org-level events go to `owner/*` tokens, and events with no repo or org only to `*`.
 
