@@ -2,5 +2,6 @@
 import type { Migration } from "../migrate.ts";
 import v001 from "./v001.ts";
 import v002 from "./v002.ts";
+import v003 from "./v003.ts";
 
-export const migrations: readonly Migration[] = [v001, v002];
+export const migrations: readonly Migration[] = [v001, v002, v003];

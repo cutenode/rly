@@ -38,6 +38,8 @@ export async function runCli(
 		exec: Exec;
 		env?: Record<string, string>;
 		prompt?: Io["prompt"];
+		/** What's piped in. Missing means stdin is a terminal. */
+		stdin?: string;
 		signal?: AbortSignal;
 		/** Defaults to linux, so checks that differ on macOS give the same result on every machine. */
 		platform?: NodeJS.Platform;
@@ -58,6 +60,7 @@ export async function runCli(
 		exec: options.exec,
 		platform: options.platform ?? "linux",
 		...(options.prompt && { prompt: options.prompt }),
+		...(options.stdin !== undefined && { stdin: async () => options.stdin as string }),
 	});
 	return { code, stdout, stderr, json: <T>() => JSON.parse(stdout) as T };
 }

@@ -11,6 +11,10 @@ export const paths = {
 	events: "/events",
 	/** Owner-only token management, authorized by ADMIN_TOKEN. */
 	tokens: "/admin/tokens",
+	/** Owner-only: `/admin/secrets/<user>/<name>` stores or deletes one user's secret. */
+	grants: "/admin/secrets",
+	/** A client's own secrets, by its token: `GET /secrets/<name>` returns one's ciphertext. */
+	secrets: "/secrets",
 } as const;
 
 /** What a client token may see. Stored per token and on each of its sockets. */
@@ -28,6 +32,9 @@ export interface TokenInfo extends TokenScope {
 /** A token name in a URL: letters, digits, `.`, `_` and `-`, starting with a letter or digit. */
 export const tokenNamePattern = /^[a-z\d][\w.-]{0,63}$/i;
 
+/** A secret's name, with the same rules as a token's. */
+export const secretNamePattern = tokenNamePattern;
+
 /** `owner/name`, `owner/*` or `*`. */
 export const repoPatternPattern = /^(\*|[\w.-]+\/(\*|[\w.-]+))$/;
 
@@ -35,6 +42,34 @@ export const repoPatternPattern = /^(\*|[\w.-]+\/(\*|[\w.-]+))$/;
 export interface IssuedToken extends TokenScope {
 	token: string;
 }
+
+/**
+ * One secret the owner granted a user. The hub holds only `age` ciphertext for the user's
+ * GitHub SSH keys, and hands it to the client token named like the user.
+ */
+export interface SecretInfo {
+	user: string;
+	name: string;
+	/** The GitHub key ids it was encrypted to, as of the latest grant. */
+	keys: number[];
+	grantedAt: string;
+	fetchedAt?: string;
+}
+
+/** What the owner sends to grant a secret. */
+export interface SecretGrant {
+	ciphertext: string;
+	keys: number[];
+}
+
+/** What the hub answers a grant with: whether the user's keys differ from the last grant's. */
+export interface GrantResult extends SecretInfo {
+	replaced: boolean;
+	keysChanged: boolean;
+}
+
+/** How often one token may fetch secrets, and over what window. */
+export const secretFetchLimit = { count: 30, windowMs: 60 * 60 * 1000 } as const;
 
 /** The secrets setup gives the hub. */
 export const secretNames = ["WEBHOOK_SECRET", "ADMIN_TOKEN"] as const;

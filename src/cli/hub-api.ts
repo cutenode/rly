@@ -4,12 +4,16 @@ import {
 	paths,
 	secretFingerprint,
 	secretNames,
+	type GrantResult,
 	type Health,
 	type IssuedToken,
+	type SecretGrant,
+	type SecretInfo,
 	type SecretName,
 	type TokenInfo,
 } from "../events/protocol.ts";
-import { checkHubFix } from "./config.ts";
+import { TokenRefused } from "./client.ts";
+import { checkHubFix, type Connection } from "./config.ts";
 import { CliError } from "./errors.ts";
 
 /** The hub's health route. Throws when nothing answers or what answers isn't a hub. */
@@ -53,14 +57,14 @@ export async function secretProblems(
 	return problems;
 }
 
-/** The owner's side of the hub: token management with ADMIN_TOKEN. */
+/** The owner's side of the hub: tokens and grants, with ADMIN_TOKEN. */
 export interface Admin {
 	hub: string;
 	adminToken: string;
 }
 
 export async function putToken(admin: Admin, name: string, repos: string[]): Promise<IssuedToken> {
-	const response = await adminFetch(admin, `/${encodeURIComponent(name)}`, {
+	const response = await adminFetch(admin, tokenPath(name), {
 		method: "PUT",
 		body: JSON.stringify({ repos }),
 	});
@@ -69,31 +73,91 @@ export async function putToken(admin: Admin, name: string, repos: string[]): Pro
 
 /** Gives a token other repos and keeps its value, so its running mirror stays connected. */
 export async function setTokenRepos(admin: Admin, name: string, repos: string[]): Promise<void> {
-	await adminFetch(admin, `/${encodeURIComponent(name)}`, {
+	await adminFetch(admin, tokenPath(name), {
 		method: "PATCH",
 		body: JSON.stringify({ repos }),
 	});
 }
 
 export async function listTokens(admin: Admin): Promise<TokenInfo[]> {
-	return (await (await adminFetch(admin, "")).json()) as TokenInfo[];
+	return (await (await adminFetch(admin, paths.tokens)).json()) as TokenInfo[];
 }
 
 export async function removeToken(admin: Admin, name: string): Promise<void> {
-	await adminFetch(admin, `/${encodeURIComponent(name)}`, { method: "DELETE" });
+	await adminFetch(admin, tokenPath(name), { method: "DELETE" });
 }
 
-/** The hub's own error, with its why and fix, or a CliError saying it couldn't be reached. */
-async function adminFetch(admin: Admin, path: string, init: RequestInit = {}): Promise<Response> {
+const tokenPath = (name: string) => `${paths.tokens}/${encodeURIComponent(name)}`;
+const grantPath = (user: string, name: string) =>
+	`${paths.grants}/${encodeURIComponent(user)}/${encodeURIComponent(name)}`;
+
+export async function putGrant(
+	admin: Admin,
+	user: string,
+	name: string,
+	grant: SecretGrant,
+): Promise<GrantResult> {
+	const response = await adminFetch(admin, grantPath(user, name), {
+		method: "PUT",
+		body: JSON.stringify(grant),
+	});
+	return (await response.json()) as GrantResult;
+}
+
+export async function removeGrant(admin: Admin, user: string, name: string): Promise<void> {
+	await adminFetch(admin, grantPath(user, name), { method: "DELETE" });
+}
+
+export async function listGrants(admin: Admin): Promise<SecretInfo[]> {
+	return (await (await adminFetch(admin, paths.grants)).json()) as SecretInfo[];
+}
+
+/** The secrets granted to the user this client's token is named for. */
+export async function listOwnSecrets(connection: Connection): Promise<SecretInfo[]> {
+	return (await (await clientFetch(connection, paths.secrets)).json()) as SecretInfo[];
+}
+
+/** One of this client's secrets, still encrypted. */
+export async function fetchOwnSecret(connection: Connection, name: string): Promise<string> {
+	const response = await clientFetch(connection, `${paths.secrets}/${encodeURIComponent(name)}`);
+	return ((await response.json()) as { ciphertext: string }).ciphertext;
+}
+
+function adminFetch(admin: Admin, path: string, init: RequestInit = {}): Promise<Response> {
+	return hubFetch(admin.hub, path, admin.adminToken, init, () => {
+		throw new CliError("wrong or missing admin token", {
+			why: "The admin token in config.json doesn't match the hub's",
+			fix: "Run `rly setup --yes`",
+		});
+	});
+}
+
+function clientFetch(connection: Connection, path: string): Promise<Response> {
+	return hubFetch(connection.hub, path, connection.token, {}, () => {
+		throw new TokenRefused(connection.hub);
+	});
+}
+
+/**
+ * The hub's answer, or its own error with its why and fix. `refused` throws for a 401.
+ * Throws a CliError saying so when the hub can't be reached.
+ */
+async function hubFetch(
+	hub: string,
+	path: string,
+	token: string,
+	init: RequestInit,
+	refused: () => never,
+): Promise<Response> {
 	let response: Response;
 	try {
-		response = await fetch(admin.hub + paths.tokens + path, {
+		response = await fetch(hub + path, {
 			...init,
-			headers: { Authorization: `Bearer ${admin.adminToken}`, "Content-Type": "application/json" },
+			headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
 			signal: AbortSignal.timeout(30_000),
 		});
 	} catch (error) {
-		throw new CliError(`couldn't reach ${admin.hub}`, {
+		throw new CliError(`couldn't reach ${hub}`, {
 			// fetch only rejects with a TypeError or an AbortError.
 			why: (error as Error).message,
 			fix: "Run `rly doctor`",
@@ -105,13 +169,8 @@ async function adminFetch(admin: Admin, path: string, init: RequestInit = {}): P
 		why?: string;
 		fix?: string;
 	};
+	if (response.status === 401) refused();
 	const message = body.error ?? `the hub answered ${response.status}`;
-	if (response.status === 401) {
-		throw new CliError(message, {
-			why: "The admin token in config.json doesn't match the hub's",
-			fix: "Run `rly setup --yes`",
-		});
-	}
 	throw new CliError(message, {
 		...(body.why && { why: body.why }),
 		fix: body.fix ?? "Run `rly doctor`",

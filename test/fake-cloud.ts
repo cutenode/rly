@@ -6,6 +6,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { emitterEventNames } from "@octokit/webhooks";
 import { sign } from "@octokit/webhooks-methods";
+import type { SshKey } from "../src/cli/age.ts";
 import type { Exec, ProcResult } from "../src/cli/proc.ts";
 import { wranglerVersion } from "../src/cli/wrangler.ts";
 import ping from "./fixtures/github/ping.json" with { type: "json" };
@@ -69,6 +70,8 @@ export interface FakeGitHub {
 	signedIn: boolean;
 	/** Makes ping requests fail. */
 	failPings: boolean;
+	/** Each user's public SSH keys, as `GET users/<user>/keys` lists them. Others are 404. */
+	keys: Map<string, SshKey[]>;
 	addOwner(owner: string): void;
 	hooksOf(owner: string): StoredHook[];
 	/** Delivers a ping as GitHub does, signed with the hook's secret. */
@@ -114,6 +117,7 @@ export function fakeCloud(): FakeCloud {
 		authed: true,
 		signedIn: true,
 		failPings: false,
+		keys: new Map(),
 		addOwner(owner) {
 			github.hooks.set(owner, []);
 		},
@@ -234,6 +238,11 @@ export function fakeCloud(): FakeCloud {
 		const method = args[args.indexOf("--method") + 1] ?? "GET";
 		const path = args[3] ?? "";
 		const [route = ""] = path.split("?");
+		const keysOf = /^users\/([^/]+)\/keys$/.exec(route)?.[1];
+		if (keysOf !== undefined) {
+			const keys = github.keys.get(keysOf);
+			return keys ? ok(JSON.stringify(keys)) : ghError(404, "Not Found");
+		}
 		const match =
 			/^(repos\/[^/]+\/[^/]+|orgs\/[^/]+)\/hooks(?:\/(\d+))?(?:\/(pings|deliveries))?$/.exec(route);
 		const owner = match?.[1];

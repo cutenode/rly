@@ -15,6 +15,8 @@ export interface Io {
 	pid: number;
 	/** Runs wrangler, gh and the like. */
 	exec: Exec;
+	/** Reads all of stdin. Missing when stdin is a terminal, so nothing typed is echoed. */
+	stdin?: () => Promise<string>;
 	/** Asks the person at the terminal. Missing when nobody is there to answer. */
 	prompt?: (question: string) => Promise<string>;
 	/** What the mirror writes events with. Missing means the real disk. */

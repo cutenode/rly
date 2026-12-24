@@ -6,10 +6,11 @@ import link from "./link.ts";
 import mirror from "./mirror.ts";
 import pr from "./pr.ts";
 import prs from "./prs.ts";
+import secret from "./secret.ts";
 import setup from "./setup.ts";
 import sync from "./sync.ts";
 import tail from "./tail.ts";
 import tokens from "./tokens.ts";
 import wait from "./wait.ts";
 
-export const commands: readonly CliCommand[] = [doctor, guide, link, mirror, pr, prs, setup, sync, tail, tokens, wait];
+export const commands: readonly CliCommand[] = [doctor, guide, link, mirror, pr, prs, secret, setup, sync, tail, tokens, wait];
