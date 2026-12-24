@@ -47,6 +47,11 @@ const configSchema = v.object({
 			tokenName: v.optional(v.string()),
 		}),
 	),
+	/**
+	 * Your checkouts by repo, like `{"cutenode/rly": "~/GitHub/cutenode/rly"}`. rly reads their
+	 * worktrees to show the one each pull request is checked out in.
+	 */
+	local: v.optional(v.record(v.string(), v.string())),
 });
 
 export type Config = v.InferOutput<typeof configSchema>;

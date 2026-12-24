@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,7 +8,7 @@ import type { EventSummary } from "../events/summary.ts";
 import { dirsFrom } from "./config.ts";
 import { run } from "./main.ts";
 import { openStore } from "./prs/db.ts";
-import type { Exec } from "./proc.ts";
+import { makeExec, type Exec } from "./proc.ts";
 import type { PrView } from "./prs/types.ts";
 
 let hub: FakeHub;
@@ -25,15 +25,20 @@ afterEach(async () => {
 
 /** What GitHub holds, as `gh pr list` and `gh pr view` answer it. */
 interface GitHub {
-	open: Record<string, { number: number; title: string; head: string; branch: string }[]>;
+	open: Record<
+		string,
+		{ number: number; title: string; head: string; branch: string; fork?: boolean }[]
+	>;
 	closed: Record<string, { state: "MERGED" | "CLOSED"; mergedAt: string | null; head: string }>;
 	/** When set, gh fails with this on stderr. */
 	error?: string;
 }
 
+/** A fake gh over `github`. Everything else, like git, runs for real. */
 function gh(github: GitHub): Exec {
-	return async (program, args) => {
-		if (program !== "gh") return { code: 127, stdout: "", stderr: "not found" };
+	const real = makeExec();
+	return async (program, args, options) => {
+		if (program !== "gh") return real(program, args, options);
 		if (github.error) return { code: 1, stdout: "", stderr: github.error };
 		const repo = args[args.indexOf("--repo") + 1] ?? "";
 		if (args[1] === "list") {
@@ -44,7 +49,7 @@ function gh(github: GitHub): Exec {
 				headRefName: each.branch,
 				baseRefName: "main",
 				headRefOid: each.head,
-				isCrossRepository: false,
+				isCrossRepository: each.fork ?? false,
 				url: `https://github.com/${repo}/pull/${each.number}`,
 			}));
 			return { code: 0, stdout: JSON.stringify(prs), stderr: "" };
@@ -360,5 +365,108 @@ describe("rly pr and rly prs", () => {
 		expect(badRef.stderr).toContain("isn't a pull request");
 		expect(badState.stderr).toContain("fix: Use open, merged, closed or all");
 		expect(missing.stderr).toContain("fix: Run `rly sync`");
+	});
+});
+
+const nodevu: GitHub = {
+	open: {
+		"cutenode/nodevu": [
+			{ number: 874, title: "fix the thing", head: "aaa", branch: "bnb/fix" },
+			{ number: 875, title: "from a fork", head: "bbb", branch: "bnb/fix", fork: true },
+		],
+	},
+	closed: {},
+};
+
+/** A checkout of cutenode/nodevu with a worktree on bnb/fix, named in config with ~. */
+async function checkout(): Promise<string> {
+	const git = (args: string[], cwd: string) =>
+		makeExec()("git", args, { cwd, env: { ...process.env, HOME: home } });
+	await mkdir(join(home, "src"), { recursive: true });
+	await git(["init", "-q", "nodevu"], join(home, "src"));
+	await git(
+		["worktree", "add", "-q", "--orphan", "-b", "bnb/fix", "../nodevu-fix"],
+		join(home, "src/nodevu"),
+	);
+	await writeConfig({ local: { "cutenode/nodevu": "~/src/nodevu" } });
+	return realpath(join(home, "src/nodevu-fix"));
+}
+
+async function writeConfig(config: unknown): Promise<void> {
+	await mkdir(join(home, "config/rly"), { recursive: true });
+	await writeFile(join(home, "config/rly/config.json"), JSON.stringify(config));
+}
+
+describe("rly link and local worktrees", () => {
+	it("should show the worktree on each pull request's branch, and none for a fork's", async () => {
+		// Arrange
+		const worktree = await checkout();
+		await cli(["sync", "--repo", "cutenode/nodevu"], nodevu).done;
+
+		// Act
+		const listed = await cli(["prs", "--json"]).done;
+		const text = await cli(["pr", "cutenode/nodevu#874"]).done;
+
+		// Assert
+		expect(listed.json<PrView[]>().map((each) => [each.number, each.worktree])).toEqual([
+			[874, worktree],
+			[875, null],
+		]);
+		expect(text.stdout).toContain(`\n  worktree ${worktree}\n`);
+	});
+
+	it("should label a pull request with an owner and note, and clear them", async () => {
+		// Arrange
+		await cli(["sync", "--repo", "cutenode/nodevu"], nodevu).done;
+
+		// Act
+		const linked = await cli([
+			"link",
+			"cutenode/nodevu#874",
+			"--owner",
+			"pr-store",
+			"--note",
+			"next: docs",
+		]).done;
+		const listed = await cli(["prs"]).done;
+		const cleared = await cli([
+			"link",
+			"cutenode/nodevu#874",
+			"--owner",
+			"",
+			"--note",
+			"",
+			"--json",
+		]).done;
+
+		// Assert
+		expect(linked.stdout).toBe(
+			'cutenode/nodevu#874 open owner pr-store bnb/fix "fix the thing"\n  note next: docs\n',
+		);
+		expect(listed.stdout).toContain('#874 open owner pr-store bnb/fix "fix the thing"\n');
+		expect(cleared.json<PrView>().link).toBeNull();
+	});
+
+	it("should say which checkout it couldn't read, and still answer", async () => {
+		// Arrange
+		await cli(["sync", "--repo", "cutenode/nodevu"], nodevu).done;
+		await writeConfig({ local: { "cutenode/nodevu": join(home, "missing") } });
+
+		// Act
+		const result = await cli(["pr", "cutenode/nodevu#874"]).done;
+
+		// Assert
+		expect(result.code).toBe(0);
+		expect(result.stderr).toContain(`can't read the worktrees in ${join(home, "missing")}`);
+		expect(result.stdout).toBe('cutenode/nodevu#874 open bnb/fix "fix the thing"\n');
+	});
+
+	it("should refuse to link a pull request the store doesn't have", async () => {
+		// Act
+		const result = await cli(["link", "cutenode/nodevu#874", "--owner", "x"]).done;
+
+		// Assert
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("no cutenode/nodevu#874 in the store");
 	});
 });

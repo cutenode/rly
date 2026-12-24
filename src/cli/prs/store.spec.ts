@@ -8,6 +8,8 @@ import { backfill } from "./backfill.ts";
 import { defineStoreMigration, migrate, openStore } from "./db.ts";
 import { fold, keepChecksMs, keepClosedMs, prune } from "./fold.ts";
 import { getPr, listPrs } from "./query.ts";
+import { setLink } from "./links.ts";
+import { migrations } from "./migrations/index.ts";
 import { formatPr } from "./format.ts";
 
 let db: DatabaseSync;
@@ -423,7 +425,7 @@ describe("merge queue", () => {
 });
 
 describe("prune", () => {
-	it("should drop long-closed pull requests and old checks no open one points at", () => {
+	it("should drop long-closed pull requests with their links, and old checks no open one points at", () => {
 		// Arrange
 		fold(db, opened({ prs: [1], sha: "open-head" }));
 		fold(db, opened({ prs: [2], status: "merged" }));
@@ -443,6 +445,8 @@ describe("prune", () => {
 			event({ kind: "workflow_run", prs: [], name: "CI", sha: "open-head", status: "queued" }),
 		);
 		fold(db, event({ kind: "workflow_run", prs: [], name: "CI", sha: "gone", status: "queued" }));
+		setLink(db, "cutenode/nodevu", 1, { owner: "kept" }, "2026-12-01T00:00:00.000Z");
+		setLink(db, "cutenode/nodevu", 2, { owner: "gone" }, "2026-12-01T00:00:00.000Z");
 		// Times come from a counter the other tests move, so count from the last event.
 		const now = Date.parse(event({ kind: "ping" }).at) + keepClosedMs;
 
@@ -451,9 +455,37 @@ describe("prune", () => {
 
 		// Assert
 		expect(keepChecksMs).toBeLessThan(keepClosedMs);
-		expect(dropped).toBe(3);
+		expect(dropped).toBe(4);
+		expect(getPr(db, "cutenode/nodevu", 1)?.link).toEqual({ owner: "kept", note: null });
 		expect(listPrs(db, { repos: [], states: [] }).map((pr) => pr.number)).toEqual([1]);
 		expect(getPr(db, "cutenode/nodevu", 1)?.ci?.checks).toHaveLength(1);
+	});
+});
+
+describe("links", () => {
+	it("should set, keep, clear and drop a pull request's owner and note", () => {
+		// Arrange
+		fold(db, opened());
+		const at = "2026-12-01T00:00:00.000Z";
+		const link = () => getPr(db, "cutenode/nodevu", 874)?.link;
+
+		// Act
+		const steps = [
+			link(),
+			(setLink(db, "cutenode/nodevu", 874, { owner: "rly-pr-store" }, at), link()),
+			(setLink(db, "cutenode/nodevu", 874, { note: "waiting on review" }, at), link()),
+			(setLink(db, "cutenode/nodevu", 874, { owner: "" }, at), link()),
+			(setLink(db, "cutenode/nodevu", 874, { note: "" }, at), link()),
+		];
+
+		// Assert
+		expect(steps).toEqual([
+			null,
+			{ owner: "rly-pr-store", note: null },
+			{ owner: "rly-pr-store", note: "waiting on review" },
+			{ owner: null, note: "waiting on review" },
+			null,
+		]);
 	});
 });
 
@@ -494,9 +526,10 @@ describe("backfill", () => {
 describe("migrate", () => {
 	it("should refuse steps out of order, and run each step once", async () => {
 		// Arrange
+		// One step past the store's own, which the store already ran.
 		const steps = [
-			defineStoreMigration(1, "SELECT 1"),
-			defineStoreMigration(2, "CREATE TABLE extra (x)"),
+			...migrations,
+			defineStoreMigration(migrations.length + 1, "CREATE TABLE extra (x)"),
 		];
 
 		// Act
@@ -508,7 +541,9 @@ describe("migrate", () => {
 		expect(() => migrate(db, [defineStoreMigration(2, "SELECT 1")])).toThrow(
 			"migration 1 declares version 2",
 		);
-		expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+		expect(db.prepare("PRAGMA user_version").get()).toEqual({
+			user_version: migrations.length + 1,
+		});
 		expect(() => db.prepare("SELECT x FROM extra").all()).not.toThrow();
 		reopened.close();
 	});
@@ -516,8 +551,8 @@ describe("migrate", () => {
 	it("should leave a failed step's changes out", () => {
 		// Act
 		const steps = [
-			defineStoreMigration(1, "SELECT 1"),
-			defineStoreMigration(2, "CREATE TABLE half (x); nope"),
+			...migrations,
+			defineStoreMigration(migrations.length + 1, "CREATE TABLE half (x); nope"),
 		];
 
 		// Assert

@@ -186,5 +186,12 @@ export function prune(db: DatabaseSync, now: number): number {
 			AND prs.state = 'open' AND (prs.head = checks.sha OR prs.queue_sha = checks.sha))`,
 		)
 		.run(checksBefore).changes;
-	return Number(prs) + Number(reviews) + Number(checks);
+	// A link goes with its pull request.
+	const links = db
+		.prepare(
+			`DELETE FROM links WHERE NOT EXISTS
+			(SELECT 1 FROM prs WHERE prs.repo = links.repo AND prs.number = links.number)`,
+		)
+		.run().changes;
+	return Number(prs) + Number(reviews) + Number(checks) + Number(links);
 }
