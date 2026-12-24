@@ -11,6 +11,8 @@ import { getPr, listPrs } from "./query.ts";
 import { setLink } from "./links.ts";
 import { migrations } from "./migrations/index.ts";
 import { formatPr } from "./format.ts";
+import { react } from "./reactions.ts";
+import { makeExec } from "../proc.ts";
 
 let db: DatabaseSync;
 let state: string;
@@ -492,6 +494,32 @@ describe("links", () => {
 function line(each: unknown): string {
 	return `${JSON.stringify(each)}\n`;
 }
+
+describe("reactions", () => {
+	it("should run nothing for a transition the store doesn't hold", async () => {
+		// Arrange
+		const io = {
+			stdout: () => undefined,
+			stderr: () => undefined,
+			env: { PATH: process.env.PATH, HOME: state },
+			signal: new AbortController().signal,
+			pid: process.pid,
+			exec: makeExec(),
+		};
+		const config = { on: { merged: "echo ran >> reactions" } };
+		const merged = { repo: "cutenode/nodevu", number: 874, from: "open", to: "merged" } as const;
+		fold(db, opened());
+
+		// Act
+		const forged = await react(db, io, config, [merged]);
+		const real = fold(db, event({ action: "closed", status: "merged" }));
+		const ran = await react(db, io, config, real ? [real] : []);
+
+		// Assert
+		expect(forged).toEqual([]);
+		expect(ran).toEqual([{ repo: "cutenode/nodevu", number: 874, event: "merged", code: 0 }]);
+	});
+});
 
 describe("backfill", () => {
 	it("should fold the rotated file, then the current one, once", async () => {

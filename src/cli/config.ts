@@ -52,6 +52,12 @@ const configSchema = v.object({
 	 * worktrees to show the one each pull request is checked out in.
 	 */
 	local: v.optional(v.record(v.string(), v.string())),
+	/**
+	 * Commands to run with sh when a pull request the store saw open merges or closes, once
+	 * each. They get RLY_EVENT, RLY_REPO, RLY_PR, RLY_BRANCH, RLY_HEAD, RLY_WORKTREE and
+	 * RLY_CHECKOUT.
+	 */
+	on: v.optional(v.object({ merged: v.optional(v.string()), closed: v.optional(v.string()) })),
 });
 
 export type Config = v.InferOutput<typeof configSchema>;

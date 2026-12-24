@@ -20,7 +20,9 @@ import { makePrivateDir } from "../private.ts";
 import { backfill } from "../prs/backfill.ts";
 import { openStore } from "../prs/db.ts";
 import { fold, foldedKinds, prune } from "../prs/fold.ts";
+import { react } from "../prs/reactions.ts";
 import { hookedRepos, syncAll } from "../prs/sync.ts";
+import type { Transition } from "../prs/types.ts";
 import { hashToken, lockMirror, readMirrorState, writeMirrorState } from "../state.ts";
 
 const tidyEveryMs = 60 * 60 * 1000;
@@ -50,13 +52,29 @@ export default defineCommand<{ dir?: string; since?: string }>({
 		const dir = resolve(flags.dir ?? join(dirs.state, "events"));
 		const using = io.disk ?? disk;
 		const db = await openStore(dirs);
+		// Runs config's `on` commands one at a time beside the stream, so a slow one never
+		// holds up events. Config is read each time, so an edit needs no restart.
+		let reacting = Promise.resolve();
+		const reactTo = (transitions: readonly Transition[]) => {
+			reacting = reacting.then(() =>
+				readConfig(dirs)
+					.then((config) => react(db, io, config, transitions))
+					.then(
+						() => undefined,
+						(error: unknown) => log({ reactionFailed: String(error) }),
+					),
+			);
+		};
 		// tail and wait read the files, so a store that fails for any reason but a full disk
 		// gets logged and left behind rather than stopping the mirror.
 		const store = (event: EventSummary) => {
 			if (!foldedKinds.has(event.kind)) return;
 			try {
 				const transition = fold(db, event);
-				if (transition) log({ transition, seq: event.seq });
+				if (transition) {
+					log({ transition, seq: event.seq });
+					reactTo([transition]);
+				}
 			} catch (error) {
 				if (isDiskFull(error)) throw error;
 				log({ storeFailed: String(error), seq: event.seq });
@@ -72,7 +90,10 @@ export default defineCommand<{ dir?: string; since?: string }>({
 			readConfig(dirs)
 				.then((config) => syncAll(db, io, hookedRepos(db, config)))
 				.then(
-					(repos) => log({ sync: { why, repos } }),
+					(repos) => {
+						log({ sync: { why, repos } });
+						reactTo(repos.flatMap((repo) => repo.changed));
+					},
 					(error: unknown) => log({ syncFailed: String(error), why }),
 				);
 		const saved = await readMirrorState(dirs);
@@ -160,6 +181,7 @@ export default defineCommand<{ dir?: string; since?: string }>({
 		} finally {
 			clearInterval(timer);
 			await syncing;
+			await reacting;
 			db.close();
 			await release().catch(() => undefined);
 		}

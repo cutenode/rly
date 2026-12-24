@@ -61,6 +61,16 @@ export interface PrLink {
 	note: string | null;
 }
 
+/** How one of config's `on` commands ended. */
+export interface Reaction {
+	repo: string;
+	number: number;
+	event: Exclude<PrState, "open">;
+	code: number;
+	/** The end of its output, when it failed. */
+	why?: string;
+}
+
 /** A pull request's state changing, as an event or a sync found it. */
 export interface Transition {
 	repo: string;

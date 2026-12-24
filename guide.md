@@ -132,6 +132,7 @@ rly link owner/name#874 --owner <session> --note "waiting on review"   # label i
 - `queue` shows the merge queue: `queued` with the queue commit's CI, or why it left (`merged`, `dequeued`, `invalidated`).
 - `link` is what `rly link` set, or null. `worktree` is the local worktree on the pull request's branch, when config.json's `local` names a checkout for its repo, like `{"local":{"owner/name":"~/src/name"}}`. Forks never get one.
 - When no mirror is running, both print a `stale` warning on stderr.
+- config.json's `on`, like `{"on":{"merged":"<command>","closed":"<command>"}}`, runs a command with `sh` once per pull request and event when one the store saw open merges or closes. It gets `RLY_EVENT`, `RLY_REPO`, `RLY_PR`, `RLY_BRANCH`, `RLY_HEAD`, `RLY_WORKTREE` and `RLY_CHECKOUT`. rly deletes nothing: the command checks a worktree is safe to remove, then removes it. `rly sync --json` lists the ones it ran under `reactions`.
 - `rly sync --json` rereads the hooked repos' open pull requests from GitHub through `gh`. The mirror runs it on its own when the hub dropped events it hadn't read, so you rarely need to. A pull request missing from the store either closed over 30 days ago or opened before the mirror first ran: `rly sync` finds the open ones.
 
 ## Tokens
