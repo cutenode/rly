@@ -42,6 +42,10 @@ interface GitHub {
 			head: string;
 			branch: string;
 			fork?: boolean;
+			/** Who opened it. Defaults to bnb; null is a deleted account. */
+			author?: string | null;
+			/** The commit GitHub gives checks for, when it isn't the head. */
+			suitesOn?: string;
 			reviews?: { id: number; state: string; by: string | null; association: string }[];
 			suites?: Suite[];
 		}[]
@@ -61,41 +65,56 @@ function gh(github: GitHub): Exec {
 			const field = (name: string) =>
 				args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
 			const repo = `${field("owner")}/${field("name")}`;
+			const prs = github.open[repo] ?? [];
+			const number = field("number");
+			if (number !== undefined) {
+				const each = prs.find((candidate) => candidate.number === Number(number));
+				return ok(
+					pages(reviewNodes(each?.reviews), (reviews) => ({
+						data: { repository: { pullRequest: { reviews } } },
+					})),
+				);
+			}
+			const oid = field("oid");
+			if (oid !== undefined) {
+				const each = prs.find((candidate) => (candidate.suitesOn ?? candidate.head) === oid);
+				return ok(
+					pages((each?.suites ?? []).map(suiteNode), (checkSuites) => ({
+						data: { repository: { object: { checkSuites } } },
+					})),
+				);
+			}
 			// One page per pull request, so every test reads more than one page.
-			const pages = (github.open[repo] ?? []).map((each) => ({
-				data: {
-					repository: {
-						pullRequests: {
-							nodes: [
-								{
-									number: each.number,
-									title: each.title,
-									author: { login: "bnb" },
-									headRefName: each.branch,
-									baseRefName: "main",
-									headRefOid: each.head,
-									isCrossRepository: each.fork ?? false,
-									url: `https://github.com/${repo}/pull/${each.number}`,
-									reviews: {
-										nodes: (each.reviews ?? []).map((review) => ({
-											databaseId: review.id,
-											state: review.state,
-											authorAssociation: review.association,
-											author: review.by === null ? null : { login: review.by },
-										})),
-									},
-									commits: {
-										nodes: [
-											{ commit: { checkSuites: { nodes: (each.suites ?? []).map(suiteNode) } } },
-										],
-									},
+			return ok(
+				prs.map((each) => {
+					const [reviews] = pages(reviewNodes(each.reviews), (page) => page);
+					const [checkSuites] = pages((each.suites ?? []).map(suiteNode), (page) => page);
+					return {
+						data: {
+							repository: {
+								pullRequests: {
+									nodes: [
+										{
+											number: each.number,
+											title: each.title,
+											author: each.author === null ? null : { login: each.author ?? "bnb" },
+											headRefName: each.branch,
+											baseRefName: "main",
+											headRefOid: each.head,
+											isCrossRepository: each.fork ?? false,
+											url: `https://github.com/${repo}/pull/${each.number}`,
+											reviews,
+											commits: {
+												nodes: [{ commit: { oid: each.suitesOn ?? each.head, checkSuites } }],
+											},
+										},
+									],
 								},
-							],
+							},
 						},
-					},
-				},
-			}));
-			return { code: 0, stdout: JSON.stringify(pages), stderr: "" };
+					};
+				}),
+			);
 		}
 		const repo = args[args.indexOf("--repo") + 1] ?? "";
 		const closed = github.closed[`${repo}#${args[2]}`];
@@ -106,6 +125,28 @@ function gh(github: GitHub): Exec {
 			stderr: "",
 		};
 	};
+}
+
+// gh --paginate --slurp: one entry per page of 100.
+const pages = <T>(nodes: T[], wrap: (page: unknown) => unknown) =>
+	Array.from({ length: Math.max(1, Math.ceil(nodes.length / 100)) }, (_, page) =>
+		wrap({
+			pageInfo: { hasNextPage: (page + 1) * 100 < nodes.length },
+			nodes: nodes.slice(page * 100, (page + 1) * 100),
+		}),
+	);
+const ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: "" });
+
+/** Reviews as GitHub lists them for sync's query, which asks only for those that decide. */
+function reviewNodes(reviews: GitHub["open"][string][number]["reviews"] = []) {
+	return reviews
+		.filter((review) => ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state))
+		.map((review) => ({
+			databaseId: review.id,
+			state: review.state,
+			authorAssociation: review.association,
+			author: review.by === null ? null : { login: review.by },
+		}));
 }
 
 function suiteNode(suite: Suite) {
@@ -415,6 +456,92 @@ describe("rly sync", () => {
 		});
 	});
 
+	it("should page through reviews and suites past the first 100", async () => {
+		// Arrange
+		const approvals = Array.from({ length: 100 }, (_, i) => ({
+			id: i + 1,
+			state: "APPROVED",
+			by: "bnb",
+			association: "MEMBER",
+		}));
+		const passing = Array.from({ length: 100 }, (_, i) => ({
+			id: i + 1,
+			app: `App ${i}`,
+			status: "COMPLETED",
+			conclusion: "SUCCESS",
+		}));
+		const github: GitHub = {
+			open: {
+				"bnb/swipe": [
+					{
+						number: 2,
+						title: "two",
+						head: "222",
+						branch: "bnb/two",
+						reviews: [
+							...approvals,
+							{ id: 101, state: "CHANGES_REQUESTED", by: "bnb", association: "MEMBER" },
+						],
+						suites: [
+							...passing,
+							{
+								id: 101,
+								app: "GitHub Actions",
+								status: "COMPLETED",
+								conclusion: "FAILURE",
+								run: { id: 30, name: "CI", path: ".github/workflows/ci.yml" },
+							},
+						],
+					},
+				],
+			},
+			closed: {},
+		};
+
+		// Act
+		await cli(["sync", "--repo", "bnb/swipe"], github).done;
+		const view = (await cli(["pr", "bnb/swipe#2", "--json"]).done).json<PrView>();
+
+		// Assert
+		expect(view.reviewDecision).toBe("changes_requested");
+		expect(view.ci?.state).toBe("failure");
+		expect(view.ci?.checks).toHaveLength(101);
+	});
+
+	it("should keep checks GitHub gives for another commit off the head", async () => {
+		// Arrange
+		const github: GitHub = {
+			open: {
+				"bnb/swipe": [
+					{
+						number: 2,
+						title: "two",
+						head: "222",
+						branch: "bnb/two",
+						suitesOn: "111",
+						suites: [
+							{
+								id: 20,
+								app: "GitHub Actions",
+								status: "COMPLETED",
+								conclusion: "FAILURE",
+								run: { id: 30, name: "CI", path: ".github/workflows/ci.yml" },
+							},
+						],
+					},
+				],
+			},
+			closed: {},
+		};
+
+		// Act
+		await cli(["sync", "--repo", "bnb/swipe"], github).done;
+		const view = (await cli(["pr", "bnb/swipe#2", "--json"]).done).json<PrView>();
+
+		// Assert
+		expect(view.ci).toEqual({ sha: "222", state: null, checks: [] });
+	});
+
 	it("should default to the repos in config and the store", async () => {
 		// Arrange
 		await mkdir(join(home, "config/rly"), { recursive: true });
@@ -543,6 +670,30 @@ describe("rly link and local worktrees", () => {
 			[875, null],
 		]);
 		expect(text.stdout).toContain(`\n  worktree ${worktree}\n`);
+	});
+
+	it("should give no worktree to a fork whose author's account is gone", async () => {
+		// Arrange
+		const worktree = await checkout();
+		const github: GitHub = {
+			open: {
+				"cutenode/nodevu": [
+					{ number: 874, title: "fix the thing", head: "aaa", branch: "bnb/fix" },
+					{ number: 876, title: "ghost", head: "ccc", branch: "bnb/fix", fork: true, author: null },
+				],
+			},
+			closed: {},
+		};
+
+		// Act
+		await cli(["sync", "--repo", "cutenode/nodevu"], github).done;
+		const listed = await cli(["prs", "--json"]).done;
+
+		// Assert
+		expect(listed.json<PrView[]>().map((each) => [each.number, each.fork, each.worktree])).toEqual([
+			[874, false, worktree],
+			[876, true, null],
+		]);
 	});
 
 	it("should label a pull request with an owner and note, and clear them", async () => {

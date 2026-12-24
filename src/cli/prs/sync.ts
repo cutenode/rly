@@ -13,6 +13,16 @@ import type { PrState, Transition } from "./types.ts";
 
 // What the store keeps of each open pull request, its reviews and its head's checks, in
 // one query a repo: events lost while no mirror ran leave the store short of all three.
+// Only reviews that decide count, so comments can't push a decision out of the first page.
+const reviewFields = `pageInfo { hasNextPage endCursor }
+	nodes { databaseId state authorAssociation author { login } }`;
+const reviewStates = "states: [APPROVED, CHANGES_REQUESTED, DISMISSED]";
+const suiteFields = `pageInfo { hasNextPage endCursor }
+	nodes {
+		databaseId status conclusion app { name }
+		workflowRun { databaseId url workflow { name } file { path } }
+	}`;
+
 const openPrsQuery = `query($owner: String!, $name: String!, $endCursor: String) {
 	repository(owner: $owner, name: $name) {
 		pullRequests(states: OPEN, first: 50, after: $endCursor) {
@@ -20,17 +30,52 @@ const openPrsQuery = `query($owner: String!, $name: String!, $endCursor: String)
 			nodes {
 				number title url headRefName baseRefName headRefOid isCrossRepository
 				author { login }
-				reviews(last: 100) { nodes { databaseId state authorAssociation author { login } } }
-				commits(last: 1) { nodes { commit { checkSuites(first: 100) { nodes {
-					databaseId status conclusion app { name }
-					workflowRun { databaseId url workflow { name } file { path } }
-				} } } } }
+				reviews(first: 100, ${reviewStates}) { ${reviewFields} }
+				commits(last: 1) { nodes { commit { oid checkSuites(first: 100) { ${suiteFields} } } } }
 			}
 		}
 	}
 }`;
 
+// For the rare pull request with more than a page of either. gh pages through them.
+const reviewsQuery = `query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+	repository(owner: $owner, name: $name) {
+		pullRequest(number: $number) { reviews(first: 100, after: $endCursor, ${reviewStates}) { ${reviewFields} } }
+	}
+}`;
+const suitesQuery = `query($owner: String!, $name: String!, $oid: GitObjectID!, $endCursor: String) {
+	repository(owner: $owner, name: $name) {
+		object(oid: $oid) { ... on Commit { checkSuites(first: 100, after: $endCursor) { ${suiteFields} } } }
+	}
+}`;
+
 const login = v.nullable(v.object({ login: v.string() }));
+
+const reviewSchema = v.object({
+	databaseId: v.number(),
+	state: v.string(),
+	authorAssociation: v.string(),
+	author: login,
+});
+
+const suiteSchema = v.object({
+	databaseId: v.number(),
+	status: v.string(),
+	conclusion: v.nullable(v.string()),
+	app: v.nullable(v.object({ name: v.string() })),
+	workflowRun: v.nullable(
+		v.object({
+			databaseId: v.number(),
+			url: v.string(),
+			workflow: v.object({ name: v.string() }),
+			file: v.nullable(v.object({ path: v.string() })),
+		}),
+	),
+});
+
+/** One page of a connection: whether there's more, and its nodes. */
+const pageOf = <T extends v.GenericSchema>(node: T) =>
+	v.object({ pageInfo: v.object({ hasNextPage: v.boolean() }), nodes: v.array(node) });
 
 const openPrSchema = v.object({
 	number: v.number(),
@@ -41,51 +86,44 @@ const openPrSchema = v.object({
 	headRefOid: v.string(),
 	isCrossRepository: v.boolean(),
 	author: login,
-	reviews: v.object({
-		nodes: v.array(
-			v.object({
-				databaseId: v.number(),
-				state: v.string(),
-				authorAssociation: v.string(),
-				author: login,
-			}),
-		),
-	}),
+	reviews: pageOf(reviewSchema),
 	commits: v.object({
-		nodes: v.array(
-			v.object({
-				commit: v.object({
-					checkSuites: v.object({
-						nodes: v.array(
-							v.object({
-								databaseId: v.number(),
-								status: v.string(),
-								conclusion: v.nullable(v.string()),
-								app: v.nullable(v.object({ name: v.string() })),
-								workflowRun: v.nullable(
-									v.object({
-										databaseId: v.number(),
-										url: v.string(),
-										workflow: v.object({ name: v.string() }),
-										file: v.nullable(v.object({ path: v.string() })),
-									}),
-								),
-							}),
-						),
-					}),
-				}),
-			}),
-		),
+		// An open pull request always has a last commit.
+		nodes: v.tuple([
+			v.object({ commit: v.object({ oid: v.string(), checkSuites: pageOf(suiteSchema) }) }),
+		]),
 	}),
 });
 
 type OpenPr = v.InferOutput<typeof openPrSchema>;
+type Review = v.InferOutput<typeof reviewSchema>;
+type Suite = v.InferOutput<typeof suiteSchema>;
+
+/** A pull request's decisive reviews, and its last commit with that commit's suites. */
+interface Complete {
+	reviews: Review[];
+	commit: { oid: string; suites: Suite[] };
+}
 
 /** `gh api graphql --paginate --slurp` answers with every page in an array. */
 const openPrPagesSchema = v.array(
 	v.object({
 		data: v.object({
 			repository: v.object({ pullRequests: v.object({ nodes: v.array(openPrSchema) }) }),
+		}),
+	}),
+);
+const reviewPagesSchema = v.array(
+	v.object({
+		data: v.object({
+			repository: v.object({ pullRequest: v.object({ reviews: pageOf(reviewSchema) }) }),
+		}),
+	}),
+);
+const suitePagesSchema = v.array(
+	v.object({
+		data: v.object({
+			repository: v.object({ object: v.object({ checkSuites: pageOf(suiteSchema) }) }),
 		}),
 	}),
 );
@@ -148,12 +186,14 @@ export async function syncRepo(
 		]),
 	);
 	const listed = pages.flatMap((page) => page.data.repository.pullRequests.nodes);
+	const read: { pr: OpenPr; more: Complete }[] = [];
+	for (const pr of listed) read.push({ pr, more: await complete(io, repo, pr) });
 	const at = now.toISOString();
 	const base = { seq: 0, at, delivery: "sync", kind: "pull_request", repo } as const;
 	const changed: Transition[] = [];
 	const record = (transition: Transition | undefined) => transition && changed.push(transition);
 	transaction(db, () => {
-		for (const pr of listed) {
+		for (const { pr, more } of read) {
 			record(
 				fold(db, {
 					...base,
@@ -168,7 +208,7 @@ export async function syncRepo(
 					url: pr.url,
 				}),
 			);
-			for (const event of reviewsAndChecks(pr)) fold(db, { ...base, ...event });
+			for (const event of reviewsAndChecks(pr.number, more)) fold(db, { ...base, ...event });
 		}
 	});
 	const open = new Set(listed.map((pr) => pr.number));
@@ -206,28 +246,59 @@ export async function syncRepo(
 	return { repo, open: listed.length, changed };
 }
 
+/** A pull request's reviews and its last commit's suites, every page of them. */
+async function complete(io: Io, repo: string, pr: OpenPr): Promise<Complete> {
+	const [owner, name] = repo.split("/") as [string, string];
+	const query = (text: string, ...fields: string[]) =>
+		ghJson(io, repo, [
+			"api",
+			"graphql",
+			"--paginate",
+			"--slurp",
+			"-f",
+			`query=${text}`,
+			"-f",
+			`owner=${owner}`,
+			"-f",
+			`name=${name}`,
+			...fields,
+		]);
+	const reviews = pr.reviews.pageInfo.hasNextPage
+		? v
+				.parse(reviewPagesSchema, await query(reviewsQuery, "-F", `number=${pr.number}`))
+				.flatMap((page) => page.data.repository.pullRequest.reviews.nodes)
+		: pr.reviews.nodes;
+	const [{ commit: last }] = pr.commits.nodes;
+	const suites = last.checkSuites.pageInfo.hasNextPage
+		? v
+				.parse(suitePagesSchema, await query(suitesQuery, "-f", `oid=${last.oid}`))
+				.flatMap((page) => page.data.repository.object.checkSuites.nodes)
+		: last.checkSuites.nodes;
+	return { reviews, commit: { oid: last.oid, suites } };
+}
+
 /**
- * A pull request's reviews and its head's check suites, as the events that would have
- * reported them. Only completed suites of other apps count, since GitHub only sends those.
+ * Reviews and check suites as the events that would have reported them, the suites under
+ * the commit GitHub gave them for. Only completed suites of other apps count, since GitHub
+ * only sends those.
  */
-function reviewsAndChecks(pr: OpenPr): Omit<EventSummary, "seq" | "at" | "delivery" | "repo">[] {
-	const prs = [pr.number];
-	const reviews = pr.reviews.nodes
-		// A pending review is a draft only its author sees.
-		.filter((review) => review.state !== "PENDING")
-		.map((review) => ({
-			kind: "pull_request_review",
-			prs,
-			id: review.databaseId,
-			status: review.state.toLowerCase(),
-			association: review.authorAssociation,
-			...(review.author && { actor: review.author.login }),
-		}));
-	const suites = pr.commits.nodes.flatMap((node) => node.commit.checkSuites.nodes);
-	const checks = suites.flatMap((suite) => {
+function reviewsAndChecks(
+	number: number,
+	{ reviews, commit }: Complete,
+): Omit<EventSummary, "seq" | "at" | "delivery" | "repo">[] {
+	const prs = [number];
+	const reviewEvents = reviews.map((review) => ({
+		kind: "pull_request_review",
+		prs,
+		id: review.databaseId,
+		status: review.state.toLowerCase(),
+		association: review.authorAssociation,
+		...(review.author && { actor: review.author.login }),
+	}));
+	const checks = commit.suites.flatMap((suite) => {
 		const status = suite.status.toLowerCase();
 		const conclusion = suite.conclusion?.toLowerCase();
-		const result = { prs, sha: pr.headRefOid, status, ...(conclusion && { conclusion }) };
+		const result = { prs, sha: commit.oid, status, ...(conclusion && { conclusion }) };
 		const run = suite.workflowRun;
 		if (run) {
 			return [
@@ -244,7 +315,7 @@ function reviewsAndChecks(pr: OpenPr): Omit<EventSummary, "seq" | "at" | "delive
 		if (status !== "completed" || !suite.app) return [];
 		return [{ ...result, kind: "check_suite", id: suite.databaseId, name: suite.app.name }];
 	});
-	return [...reviews, ...checks];
+	return [...reviewEvents, ...checks];
 }
 
 async function ghJson(io: Io, repo: string, args: string[]): Promise<unknown> {

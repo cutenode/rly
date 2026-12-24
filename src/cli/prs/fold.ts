@@ -109,8 +109,9 @@ function foldPullRequest(
 	if (before && before.updated_at > event.at) return undefined;
 	const state: PrState =
 		event.status === "merged" ? "merged" : event.status === "closed" ? "closed" : "open";
-	// Hubs from before author, base and fork were summarized send none of them.
-	const fork = event.author === undefined ? null : event.fork === true ? 1 : 0;
+	// Hubs from before author, base and fork were summarized send none of them, so no author
+	// means fork is unknown. A fork said outright stays one, author or not.
+	const fork = event.fork === true ? 1 : event.author === undefined ? null : 0;
 	const queue =
 		event.action === "enqueued" ? "queued" : event.action === "dequeued" ? "dequeued" : null;
 	db.prepare(
