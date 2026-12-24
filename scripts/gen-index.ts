@@ -19,6 +19,12 @@ const folders = [
 			`export const migrations: readonly Migration[] = [${names.join(", ")}];`,
 	},
 	{
+		dir: "src/cli/prs/migrations",
+		header: 'import type { StoreMigration } from "../db.ts";',
+		body: (names: string[]) =>
+			`export const migrations: readonly StoreMigration[] = [${names.join(", ")}];`,
+	},
+	{
 		dir: "src/cli/commands",
 		header: 'import type { CliCommand } from "../command.ts";',
 		body: (names: string[]) =>

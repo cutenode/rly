@@ -10,6 +10,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { modeOf, modesApply, modesUnder } from "../../test/modes.ts";
@@ -17,11 +19,14 @@ import type { EventSummary } from "../events/summary.ts";
 import {
 	appendLine,
 	branchFile,
+	type Disk,
+	isDiskFull,
 	maxAllBytes,
 	maxIdleMs,
 	resumedTargets,
 	targets,
 	tidy,
+	waitForRoom,
 } from "./mirror.ts";
 
 describe("targets", () => {
@@ -335,3 +340,52 @@ function event(fields: Partial<EventSummary>): EventSummary {
 		...fields,
 	};
 }
+
+describe("isDiskFull", () => {
+	it("should count SQLite running out of room, and no other SQLite error", () => {
+		// Arrange
+		const db = new DatabaseSync(":memory:");
+		db.exec("CREATE TABLE t (x)");
+		const errorOf = (sql: string) => {
+			try {
+				db.exec(sql);
+			} catch (error) {
+				return error;
+			}
+			return undefined;
+		};
+
+		// Act
+		db.exec("PRAGMA max_page_count = 2");
+		const full = errorOf("INSERT INTO t VALUES (zeroblob(100000))");
+		const syntax = errorOf("nope");
+
+		// Assert
+		expect([isDiskFull(full), isDiskFull(syntax)]).toEqual([true, false]);
+		db.close();
+	});
+});
+
+describe("waitForRoom", () => {
+	it("should stop waiting for room when the mirror stops mid-wait", async () => {
+		// Arrange
+		const stop = new AbortController();
+		const full: Disk = {
+			append: () => Promise.resolve(),
+			free: () => {
+				stop.abort();
+				return Promise.resolve(0);
+			},
+			recheckMs: 60_000,
+		};
+
+		// Act
+		const waited = await Promise.race([
+			waitForRoom("/nowhere", stop.signal, full).then(() => "stopped"),
+			sleep(1000).then(() => "still waiting"),
+		]);
+
+		// Assert
+		expect(waited).toBe("stopped");
+	});
+});

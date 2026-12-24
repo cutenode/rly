@@ -3,9 +3,11 @@ import type { CliCommand } from "../command.ts";
 import doctor from "./doctor.ts";
 import guide from "./guide.ts";
 import mirror from "./mirror.ts";
+import pr from "./pr.ts";
+import prs from "./prs.ts";
 import setup from "./setup.ts";
 import tail from "./tail.ts";
 import tokens from "./tokens.ts";
 import wait from "./wait.ts";
 
-export const commands: readonly CliCommand[] = [doctor, guide, mirror, setup, tail, tokens, wait];
+export const commands: readonly CliCommand[] = [doctor, guide, mirror, pr, prs, setup, tail, tokens, wait];

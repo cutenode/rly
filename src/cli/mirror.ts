@@ -42,10 +42,13 @@ export const disk: Disk = {
 };
 
 const diskFullCodes = new Set(["ENOSPC", "EDQUOT"]);
+// SQLite's SQLITE_FULL, as node:sqlite reports it.
+const sqliteFull = 13;
 
 /** The write failed for lack of room, which frees up again, unlike a bad path or mode. */
 export function isDiskFull(error: unknown): boolean {
-	return diskFullCodes.has((error as NodeJS.ErrnoException).code ?? "");
+	const { code, errcode } = error as NodeJS.ErrnoException & { errcode?: number };
+	return diskFullCodes.has(code ?? "") || (code === "ERR_SQLITE_ERROR" && errcode === sqliteFull);
 }
 
 /** Resolves once `dir` has `minFreeBytes` free, or `signal` aborts. */

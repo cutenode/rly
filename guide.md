@@ -69,7 +69,7 @@ Each event is one JSON line:
 {"seq":42,"at":"2026-12-09T15:04:05.000Z","delivery":"…","kind":"workflow_run","action":"completed","repo":"owner/name","prs":[874],"sha":"…","branch":"bnb/fix","name":"CI","id":123,"status":"completed","conclusion":"failure","url":"…","actor":"bnb"}
 ```
 
-Fields GitHub doesn't send are left out. `prs` is always there. `tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind` and `--action`, each comma-separated or repeated.
+Fields GitHub doesn't send are left out. `prs` is always there. Pull request events also carry `base`, `author` and, for forks, `fork: true`. Reviews carry `association`, and workflow runs their `workflow` file. `tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind` and `--action`, each comma-separated or repeated.
 
 ### mirror: one connection per machine
 
@@ -112,6 +112,25 @@ Summaries are short on purpose. Fetch one event's full GitHub payload when you n
 ```sh
 curl -s -H "Authorization: Bearer $(jq -r .token ~/.config/rly/config.json)" https://rly.example.workers.dev/events/42
 ```
+
+## Pull request state
+
+The mirror also folds pull request, review, workflow run, check suite and merge queue events into `~/.local/state/rly/prs.db`. Read pull requests from there instead of asking GitHub:
+
+```sh
+rly prs --json                              # open ones. --state merged,closed or all, --repo owner/*
+rly pr owner/name#874 --json                # one, with CI on its current head
+```
+
+```json
+{"repo":"owner/name","number":874,"title":"…","author":"bnb","branch":"bnb/fix","base":"main","head":"<sha>","fork":false,"state":"open","mergedAt":null,"url":"…","reviewDecision":"approved","queue":null,"ci":{"sha":"<sha>","state":"failure","checks":[{"kind":"workflow_run","name":"CI","workflow":".github/workflows/ci.yml","status":"completed","conclusion":"failure","url":"…","at":"…"}]},"updatedAt":"…"}
+```
+
+- `state` is `open`, `merged` or `closed`. `ci.state` is `success`, `failure`, `pending`, or null before any check reports. Every run on the head counts, a re-run replacing its earlier attempt, so a passing run never hides a failing one. GitHub Actions' check suites are left out, since its workflow runs say the same.
+- `reviewDecision` is the latest approval or change request of each owner, member or collaborator (`association`). Anyone else's review, and any from a hub that sends no association, counts for nothing: `changes_requested` wins, then `approved`, else null. An org member counts even without write access, and branch protection's required reviews aren't known.
+- `queue` shows the merge queue: `queued` with the queue commit's CI, or why it left (`merged`, `dequeued`, `invalidated`).
+- When no mirror is running, both print a `stale` warning on stderr.
+- A pull request missing from the store either closed over 30 days ago or had no event since the mirror first ran.
 
 ## Tokens
 

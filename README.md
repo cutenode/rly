@@ -66,6 +66,8 @@ Run one `rly mirror` per machine. It keeps one connection to the hub and writes 
 | `rly mirror` | keeps the connection and writes the files below. `--since 0` replays everything the hub has |
 | `rly tail` | prints matching events until stopped. Built for Claude Code's Monitor: `rly tail --json --pr 874` |
 | `rly wait` | prints the first matching event and exits. `--timeout` defaults to 30m, up to 24d |
+| `rly prs` | lists pull requests from the mirror's store, with CI on each head. `--state` (default `open`) and `--repo` filter |
+| `rly pr owner/name#874` | one pull request from the store, with each check on its current head |
 | `rly guide` | prints the setup and usage guide for agents |
 | `rly doctor` | checks Cloudflare sign-in, the deploy, its secrets, your token, each webhook and its last delivery, and the mirror. Each problem comes with the command that fixes it. `--json` gives `{ok, hubs: {own, reads}, checks: [{name, status, detail, fix, hub, repo}]}` |
 
@@ -100,7 +102,6 @@ events/<owner>/<repo>/branch-<name>.jsonl
 - Mirror checks every name the hub sends, and drops and logs any event that would write outside the events folder.
 - A line can repeat after a mirror crash. `tail` and `wait` skip repeats.
 - On a full disk, mirror stops reading and waits for 64 MB free. Then it catches up from the hub, so nothing the hub still has is lost.
-- On a full disk, mirror stops reading and waits for 64 MB free. Then it catches up from the hub, so nothing the hub still has is lost.
 
 After a reconnect or restart, mirror writes a `resumed` line:
 
@@ -109,6 +110,15 @@ After a reconnect or restart, mirror writes a `resumed` line:
 ```
 
 It goes to every `all.jsonl`, after the events from the gap. If `missed` (events expired before mirror read them) or `reset` (the hub was reset) is set, events may be gone. In that case the line goes to every file, and anyone watching a pull request should reread its state from GitHub once. `tail` prints the same line when it reconnects, and moves to the hub on its own if the mirror stops.
+
+### Pull request state
+
+Mirror also folds `pull_request`, `pull_request_review`, `workflow_run`, `check_suite` and `merge_group` events into `~/.local/state/rly/prs.db` (SQLite, readable only by you), so agents read pull requests from there instead of asking GitHub. One row per pull request holds its title, author, branch, base, head, state, merge time, review decision and merge queue status. Every workflow run and check suite is kept per commit, a re-run replacing its earlier attempt, and `rly pr` and `rly prs` show the ones on the current head. Only owners, members and collaborators count toward the review decision. Text output drops control characters from names and URLs.
+
+- On its first start, mirror folds the events already in `all.jsonl.1` and `all.jsonl`.
+- After a `resumed` line with `missed` or `reset`, the store can be behind: events in the gap never reached it.
+- Closed pull requests are dropped 30 days after their last event, and checks on commits no open pull request points at after 7 days.
+- Schema changes go in `src/cli/prs/migrations/`, one file per version, like the hub's.
 
 Logs go to `~/.local/state/rly/logs/` as NDJSON, never to stdout.
 
@@ -135,7 +145,7 @@ Each summary looks like this:
 {"seq":42,"at":"2026-12-09T15:04:05.000Z","delivery":"…","kind":"workflow_run","action":"completed","repo":"cutenode/nodevu","prs":[874],"sha":"…","branch":"bnb/fix","name":"CI","id":123,"status":"completed","conclusion":"failure","url":"…","actor":"bnb"}
 ```
 
-Fields GitHub doesn't send are left out, and `prs` is always there. Workflow runs from forks and all workflow jobs come without pull request numbers. The hub fills `prs` from pull requests it has seen on the same branch of the same head repo, so a fork's `bnb/foo` never matches yours. Pull requests in other repos, like a fork's upstream, are left out. A job is matched through its run, so the webhook needs `workflow_run` as well as `workflow_job`. Setup adds both.
+Fields GitHub doesn't send are left out, and `prs` is always there. Pull request events also carry `base`, `author` and, for a pull request from another repo, `fork: true`. Reviews carry the reviewer's `association` (GitHub's `author_association`), and workflow runs carry their `workflow` file. Workflow runs from forks and all workflow jobs come without pull request numbers. The hub fills `prs` from pull requests it has seen on the same branch of the same head repo, so a fork's `bnb/foo` never matches yours. Pull requests in other repos, like a fork's upstream, are left out. A job is matched through its run, so the webhook needs `workflow_run` as well as `workflow_job`. Setup adds both.
 
 The socket's first frame is `{"type":"hello","hub":<instance id>,"seq":<newest>,"oldest":<oldest kept>,"replay":<backlog size>}`, then each event comes as `{"type":"event","event":{…}}`. If `oldest` is past your `since + 1`, events you hadn't seen expired. Seqs only compare within one hub instance. Resume with `?since=<seq>&hub=<id>`. If the hub was reset since then, it replays everything it has. Send `ping` to get `pong`. Close code 4001 means the token was revoked.
 
@@ -158,7 +168,7 @@ pnpm dev
 | `pnpm build` | builds the CLI into `dist/cli` and bundles the hub into `dist/hub`, which `rly setup` deploys |
 | `pnpm check` | everything CI runs: generated files, format, lint, types, tests with coverage. The CLI tests build first and run against the bundled hub |
 | `pnpm deploy` | deploys the hub with `wrangler deploy` |
-| `pnpm gen` | regenerates the indexes in `src/events/kinds`, `src/hub/migrations` and `src/cli/commands`, so adding a kind, a migration or a command is adding a file |
+| `pnpm gen` | regenerates the indexes in `src/events/kinds`, `src/hub/migrations`, `src/cli/prs/migrations` and `src/cli/commands`, so adding a kind, a migration or a command is adding a file |
 
 ## Publishing
 
