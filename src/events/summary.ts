@@ -36,6 +36,8 @@ export interface EventSummary {
 	id?: number;
 	status?: string;
 	conclusion?: string;
+	/** The runner a job ran on. Only on workflow_job events, and left out for a job no runner picked up. */
+	runner?: string;
 	url?: string;
 	actor?: string;
 }

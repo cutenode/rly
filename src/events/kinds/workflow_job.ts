@@ -8,5 +8,7 @@ export default defineKind("workflow_job", ({ workflow_job: job }) => ({
 	id: job.id,
 	status: job.status,
 	conclusion: job.conclusion ?? undefined,
+	// GitHub sends an empty name for a job no runner ever picked up.
+	runner: job.runner_name || undefined,
 	url: job.html_url,
 }));
