@@ -75,6 +75,22 @@ describe("matchesFilter", () => {
 		expect(matchesFilter(filter({ actions: ["opened"] }), event({ kind: "push" }))).toBe(false);
 	});
 
+	it("should keep only events with a listed conclusion", () => {
+		// Arrange
+		const byConclusion = filter({ conclusions: ["cancelled", "failure"] });
+
+		// Act
+		const kept = [
+			event({ kind: "workflow_job", conclusion: "cancelled" }),
+			event({ kind: "workflow_run", conclusion: "failure" }),
+			event({ kind: "workflow_job", conclusion: "success" }),
+			event({ kind: "workflow_job", status: "queued" }),
+		].map((each) => matchesFilter(byConclusion, each));
+
+		// Assert
+		expect(kept).toEqual([true, true, false, false]);
+	});
+
 	it("should filter by repo pattern", () => {
 		expect(matchesFilter(filter({ repos: ["cutenode/*"] }), event({ repo: "bnb/swipe" }))).toBe(
 			false,
@@ -85,7 +101,7 @@ describe("matchesFilter", () => {
 // Helpers
 
 function filter(parts: Partial<EventFilter>): EventFilter {
-	return { repos: [], prs: [], kinds: [], actions: [], ...parts };
+	return { repos: [], prs: [], kinds: [], actions: [], conclusions: [], ...parts };
 }
 
 function event(parts: Partial<EventSummary>): EventSummary {

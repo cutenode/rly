@@ -60,6 +60,11 @@ export function addFilterOptions(command: Command): Command {
 		.option("--pr <number>", "pull request numbers, comma-separated or repeated", numbers)
 		.option("--kind <kind>", "GitHub events, like workflow_run, comma-separated or repeated", list)
 		.option("--action <action>", "event actions, like completed, comma-separated or repeated", list)
+		.option(
+			"--conclusion <conclusion>",
+			"conclusions, like failure or cancelled, comma-separated or repeated",
+			list,
+		)
 		.option("--since <seq|duration>", "start earlier: after a seq, or a duration back, like 10m");
 }
 
@@ -68,6 +73,7 @@ export interface FilterFlags {
 	pr?: number[];
 	kind?: string[];
 	action?: string[];
+	conclusion?: string[];
 	since?: string;
 }
 
@@ -77,5 +83,6 @@ export function filterFrom(flags: FilterFlags): EventFilter {
 		prs: flags.pr ?? [],
 		kinds: flags.kind ?? [],
 		actions: flags.action ?? [],
+		conclusions: flags.conclusion ?? [],
 	};
 }

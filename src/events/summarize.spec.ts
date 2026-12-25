@@ -117,7 +117,39 @@ describe("summarize", () => {
 			branch: "main",
 			name: "CodeQL / linters",
 			conclusion: "failure",
+			runner: "GitHub Actions 5",
 		});
+	});
+
+	it("should name a job alone when it has no workflow name, and leave out a missing branch", () => {
+		// Arrange
+		const { kind, payload } = fixtures["workflow_job.queued"];
+		const job = { ...payload.workflow_job, workflow_name: null, head_branch: null };
+
+		// Act
+		const summary = summarize(kind, { ...payload, workflow_job: job });
+
+		// Assert
+		expect(summary).toMatchObject({ name: "update", status: "queued" });
+		expect(summary).not.toHaveProperty("branch");
+	});
+
+	it("should leave the runner out of a job no runner picked up", () => {
+		// Arrange
+		const { kind, payload } = fixtures["workflow_job.completed"];
+		const withRunner = (runner_name: string | null) => ({
+			...payload,
+			workflow_job: { ...payload.workflow_job, conclusion: "cancelled", runner_name },
+		});
+
+		// Act
+		const empty = summarize(kind, withRunner(""));
+		const missing = summarize(kind, withRunner(null));
+
+		// Assert
+		expect(empty).toMatchObject({ conclusion: "cancelled" });
+		expect(empty).not.toHaveProperty("runner");
+		expect(missing).not.toHaveProperty("runner");
 	});
 
 	it("should read the pull request from a merge queue ref", () => {

@@ -129,6 +129,7 @@ export const eventSummarySchema: v.GenericSchema<EventSummary> = v.object({
 	id: v.optional(v.number()),
 	status: v.optional(v.string()),
 	conclusion: v.optional(v.string()),
+	runner: v.optional(v.string()),
 	url: v.optional(v.string()),
 	actor: v.optional(v.string()),
 });

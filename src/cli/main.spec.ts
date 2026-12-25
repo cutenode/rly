@@ -47,6 +47,22 @@ describe("rly wait", () => {
 		expect(result.lines()).toEqual([expect.objectContaining({ seq: 2, kind: "workflow_run" })]);
 	});
 
+	it("should skip jobs with other conclusions from the hub with --conclusion", async () => {
+		// Arrange
+		const waiting = cli(["wait", "--kind", "workflow_job", "--conclusion", "cancelled", "--json"]);
+		await until(() => hub.connections.length === 1);
+
+		// Act
+		hub.push({ kind: "workflow_job", conclusion: "success", runner: "GitHub Actions 5" });
+		hub.push({ kind: "workflow_job", status: "queued" });
+		hub.push({ kind: "workflow_job", conclusion: "cancelled" });
+		const result = await waiting.done;
+
+		// Assert
+		expect(result.lines()).toEqual([expect.objectContaining({ seq: 3, conclusion: "cancelled" })]);
+		expect(result.lines()[0]).not.toHaveProperty("runner");
+	});
+
 	it("should exit 124 when nothing matches in time", async () => {
 		// Act
 		const result = await cli(["wait", "--pr", "1", "--timeout", "50ms"]).done;
@@ -220,6 +236,27 @@ describe("rly mirror", () => {
 		]);
 		// Both are the mirror's: its first connection and its reconnect.
 		expect(hub.connections).toEqual([null, 1]);
+	});
+
+	it("should filter its files by --conclusion, keeping the runner", async () => {
+		// Arrange
+		const mirror = cli(["mirror"]);
+		await until(() => hub.connections.length === 1);
+		hub.push({ kind: "workflow_job", conclusion: "cancelled" });
+		hub.push({ kind: "workflow_job", conclusion: "failure", runner: "GitHub Actions 5" });
+		await until(async () => (await eventsFile("all.jsonl")).includes("failure"));
+
+		// Act
+		const result = await cli(["wait", "--conclusion", "failure", "--since", "0", "--json"]).done;
+		mirror.stop();
+		await mirror.done;
+
+		// Assert
+		expect(result.lines()).toEqual([
+			expect.objectContaining({ seq: 2, conclusion: "failure", runner: "GitHub Actions 5" }),
+		]);
+		// The mirror's connection only: wait read the files.
+		expect(hub.connections).toEqual([null]);
 	});
 
 	it("should send tail and wait to the hub when its files start too late", async () => {
