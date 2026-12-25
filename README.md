@@ -177,6 +177,10 @@ To act when a pull request merges or closes, like removing its worktree, give co
 
 Logs go to `~/.local/state/rly/logs/` as NDJSON, never to stdout.
 
+## Agent skill
+
+[`skills/rly`](skills/rly/SKILL.md) is an [Agent Skill](https://agentskills.io) that teaches agents to wait on rly instead of polling GitHub, with recipes for CI, reviews, the merge queue and worktree cleanup. Install it with `npx skills add cutenode/rly`, or copy the folder into your agent's skills folder.
+
 ## The hub
 
 One Cloudflare Worker with one Durable Object, on your account. It checks each delivery's `X-Hub-Signature-256`, stores it in SQLite with an increasing `seq`, then sends a one-line summary to every connected client allowed to see that repo. It keeps the last 7 days, up to 5,000 events, so a client that drops, sleeps or restarts picks up where it left off. Repos with busy CI can send 5,000 events in a few hours, so keep the mirror running.
