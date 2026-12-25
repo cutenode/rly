@@ -32,14 +32,22 @@ export interface EventFilter {
 	prs: number[];
 	kinds: string[];
 	actions: string[];
+	conclusions: string[];
 }
 
 export function matchesFilter(filter: EventFilter, event: EventSummary): boolean {
 	const repoOk = filter.repos.length === 0 || inScope(filter.repos, event);
 	const prOk = filter.prs.length === 0 || filter.prs.some((pr) => event.prs.includes(pr));
-	const kindOk = filter.kinds.length === 0 || filter.kinds.includes(event.kind);
-	const actionOk =
-		filter.actions.length === 0 ||
-		(event.action !== undefined && filter.actions.includes(event.action));
-	return repoOk && prOk && kindOk && actionOk;
+	return (
+		repoOk &&
+		prOk &&
+		oneOf(filter.kinds, event.kind) &&
+		oneOf(filter.actions, event.action) &&
+		oneOf(filter.conclusions, event.conclusion)
+	);
+}
+
+/** An empty list matches anything. Otherwise the field must be there and listed. */
+function oneOf(wanted: readonly string[], value: string | undefined): boolean {
+	return wanted.length === 0 || (value !== undefined && wanted.includes(value));
 }

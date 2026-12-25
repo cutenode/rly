@@ -69,7 +69,7 @@ Each event is one JSON line:
 {"seq":42,"at":"2026-12-09T15:04:05.000Z","delivery":"…","kind":"workflow_run","action":"completed","repo":"owner/name","prs":[874],"sha":"…","branch":"bnb/fix","name":"CI","id":123,"status":"completed","conclusion":"failure","url":"…","actor":"bnb"}
 ```
 
-Fields GitHub doesn't send are left out. `prs` is always there. Pull request events also carry `base`, `author` and, for forks, `fork: true`. Reviews carry `association`, and workflow runs their `workflow` file. `tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind` and `--action`, each comma-separated or repeated.
+Fields GitHub doesn't send are left out. `prs` is always there. Pull request events also carry `base`, `author` and, for forks, `fork: true`. Reviews carry `association`, workflow runs their `workflow` file, and workflow jobs the `runner` they ran on, left out when no runner picked the job up. `tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind`, `--action` and `--conclusion`, each comma-separated or repeated.
 
 ### mirror: one connection per machine
 

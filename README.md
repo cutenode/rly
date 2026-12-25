@@ -106,7 +106,7 @@ Run one `rly mirror` per machine. It keeps one connection to the hub and writes 
 | `rly guide` | prints the setup and usage guide for agents |
 | `rly doctor` | checks Cloudflare sign-in, the deploy, its secrets, your token, each webhook and its last delivery, and the mirror. Each problem comes with the command that fixes it. `--json` gives `{ok, hubs: {own, reads}, checks: [{name, status, detail, fix, hub, repo}]}` |
 
-`tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind` and `--action`, each comma-separated or repeated. `--since` takes a seq or a duration (`10m`), so an event that arrived before the wait started still counts:
+`tail` and `wait` filter with `--repo` (`owner/name`, `owner/*`), `--pr`, `--kind`, `--action` and `--conclusion`, each comma-separated or repeated. `--since` takes a seq or a duration (`10m`), so an event that arrived before the wait started still counts:
 
 ```sh
 rly wait --pr 874 --kind workflow_run --action completed --since 5m --json
@@ -205,7 +205,7 @@ Each summary looks like this:
 {"seq":42,"at":"2026-12-09T15:04:05.000Z","delivery":"…","kind":"workflow_run","action":"completed","repo":"cutenode/nodevu","prs":[874],"sha":"…","branch":"bnb/fix","name":"CI","id":123,"status":"completed","conclusion":"failure","url":"…","actor":"bnb"}
 ```
 
-Fields GitHub doesn't send are left out, and `prs` is always there. Pull request events also carry `base`, `author` and, for a pull request from another repo, `fork: true`. Reviews carry the reviewer's `association` (GitHub's `author_association`), and workflow runs carry their `workflow` file. Workflow runs from forks and all workflow jobs come without pull request numbers. The hub fills `prs` from pull requests it has seen on the same branch of the same head repo, so a fork's `bnb/foo` never matches yours. Pull requests in other repos, like a fork's upstream, are left out. A job is matched through its run, so the webhook needs `workflow_run` as well as `workflow_job`. Setup adds both.
+Fields GitHub doesn't send are left out, and `prs` is always there. Pull request events also carry `base`, `author` and, for a pull request from another repo, `fork: true`. Reviews carry the reviewer's `association` (GitHub's `author_association`), and workflow runs carry their `workflow` file. Workflow jobs carry the `runner` they ran on, left out when no runner picked the job up, like a queued job that GitHub cancelled. Workflow runs from forks and all workflow jobs come without pull request numbers. The hub fills `prs` from pull requests it has seen on the same branch of the same head repo, so a fork's `bnb/foo` never matches yours. Pull requests in other repos, like a fork's upstream, are left out. A job is matched through its run, so the webhook needs `workflow_run` as well as `workflow_job`. Setup adds both.
 
 The socket's first frame is `{"type":"hello","hub":<instance id>,"seq":<newest>,"oldest":<oldest kept>,"replay":<backlog size>}`, then each event comes as `{"type":"event","event":{…}}`. If `oldest` is past your `since + 1`, events you hadn't seen expired. Seqs only compare within one hub instance. Resume with `?since=<seq>&hub=<id>`. If the hub was reset since then, it replays everything it has. Send `ping` to get `pong`. Close code 4001 means the token was revoked.
 
