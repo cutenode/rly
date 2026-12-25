@@ -63,6 +63,8 @@ It checks the hub accepts the token, then saves both. Pass the token in `RLY_TOK
 
 ## Read events
 
+For recipes that wait on CI, reviews and the merge queue, install the rly Agent Skill: `npx skills add cutenode/rly`.
+
 Each event is one JSON line:
 
 ```json
