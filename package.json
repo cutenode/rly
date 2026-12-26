@@ -1,6 +1,6 @@
 {
 	"name": "@cutenode/rly",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "GitHub webhooks for local agents, through a hub on your own Cloudflare account",
 	"license": "MIT",
 	"repository": "github:cutenode/rly",
